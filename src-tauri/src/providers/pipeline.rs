@@ -824,6 +824,13 @@ pub(crate) async fn worker(
         return Err("Generation stopped by user.".to_string());
     }
     let mut params = settings.ollama_params(capabilities);
+
+    // Internal pipeline workers need concise answers, not reasoning traces.
+    // Explicitly disable thinking when the model advertises support for it.
+    if capabilities.thinking_values.contains(&json!(false)) {
+        params["think"] = json!(false);
+    }
+
     params["num_predict"] =
         json!(num_predict.min(settings.clone().normalized().num_predict as u32));
     if format_json {
