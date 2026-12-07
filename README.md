@@ -183,7 +183,7 @@ wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-o
 tar xf sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
 ```
 
-Then set `ATLAS_TTS_MODEL_DIR` to the extracted folder. These model directories are **git-ignored** and must never be committed. See [VOICE_AND_REMINDERS_SETUP.md](file:///home/seerblazej/Projects/atlas_overhaul_phased/VOICE_AND_REMINDERS_SETUP.md) for full details.
+Then set `ATLAS_TTS_MODEL_DIR` to the extracted folder. These model directories are **git-ignored** and must never be committed.
 
 ### 6. Python dependencies (for document generation)
 
@@ -284,8 +284,6 @@ cargo fmt --check
 - **`ModuleNotFoundError` when generating documents** — install the Python deps (step 6) or set `ATLAS_AUTO_INSTALL_PYTHON_DEPS=1`.
 - **Ollama HTTP completion errors with large models** — lower `ATLAS_SLM_NUM_CTX` or use a smaller model tag.
 - **OpenRouter models missing** — ensure `OPENROUTER_API_KEY` is set and non-empty.
-
-Additional design/validation notes live in [IMPLEMENTATION_PLAN.md](file:///home/seerblazej/Projects/atlas_overhaul_phased/IMPLEMENTATION_PLAN.md), [DOCUMENTATION_ALIGNMENT.md](file:///home/seerblazej/Projects/atlas_overhaul_phased/DOCUMENTATION_ALIGNMENT.md) and [ATLAS_UPDATE_LOG.md](file:///home/seerblazej/Projects/atlas_overhaul_phased/ATLAS_UPDATE_LOG.md).
 
 ---
 

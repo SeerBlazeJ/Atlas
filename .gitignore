@@ -73,4 +73,5 @@ sherpa-onnx-*/
 #Project files
 /src-tauri/gen/
 AtlasDB/
+sherpa-onnx-*/
 shell_tools/
