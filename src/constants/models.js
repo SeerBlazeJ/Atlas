@@ -14,22 +14,33 @@ export const OPENROUTER_ID_MAP = {
   "OpenAI GPT OSS": "openai/gpt-oss-20b:free",
 };
 
-// Models where thinking/reasoning can be enabled
-export const THINKING_SUPPORTED = new Set([
-  "Nvidia Nemotron 3 Nano Omni",
-  "Google Gemma 4",
-  "Google Gemma 4 (A4B)",
-]);
-
-// Models that REQUIRE thinking (will be auto-enabled)
-export const THINKING_MANDATORY = new Set([
-  // Add model names here if any require mandatory thinking
-  // e.g. "DeepSeek R1",
-]);
-
-// Check if a model supports, requires, or forbids thinking
-export function getThinkingStatus(modelName) {
-  if (THINKING_MANDATORY.has(modelName)) return "mandatory";
-  if (THINKING_SUPPORTED.has(modelName)) return "supported";
+// Thinking controls are model-specific. Backend `/api/show` values take precedence;
+// these family hints are fallbacks for older Ollama manifests.
+export function getThinkingStatus(modelName, capabilities) {
+  if (capabilities?.thinking_always) return "mandatory";
+  if (capabilities?.thinking) return "supported";
+  if (capabilities && capabilities.thinking === false) return "unsupported";
+  const name = (modelName || "").toLowerCase();
+  // Keep this offline fallback aligned with Rust ModelCapabilities::infer. Exact Ollama
+  // /api/show metadata always takes precedence when it is available.
+  if (["qwen3", "qwen3.5"].some((x) => name.includes(x))) return "supported";
+  if (["phi-4-mini-reasoning", "phi4-mini-reasoning", "phi-4-reasoning", "deepseek-r1", "mimo-v2.6"].some((x) => name.includes(x)) ||
+      ((name.includes("lfm2.5") && /think/.test(name)) || name.includes("lfm3"))) return "mandatory";
+  if (name.includes("gpt-oss")) return "supported";
   return "unsupported";
 }
+
+export const DEFAULT_RUNTIME_SETTINGS = {
+  temperature: 0.2,
+  top_p: 0.9,
+  top_k: 40,
+  min_p: 0.0,
+  repeat_penalty: 1.1,
+  num_ctx: 8192,
+  num_predict: 2048,
+  num_thread: 0,
+  num_batch: 128,
+  seed: -1,
+  agent_max_turns: 12,
+  thinking_mode: "auto",
+};

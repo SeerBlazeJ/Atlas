@@ -1,0 +1,21 @@
+{
+  "title": "Example Report",
+  "subtitle": "A concise description of the document.",
+  "sections": [
+    {
+      "heading": "Executive Summary",
+      "blocks": [
+        {"type": "paragraph", "text": "Summarize the most important findings and conclusions."},
+        {"type": "bullet_list", "items": ["First key finding", "Second key finding"]}
+      ]
+    },
+    {
+      "heading": "Analysis",
+      "blocks": [
+        {"type": "paragraph", "text": "Explain the relevant evidence and reasoning in detail."},
+        {"type": "table", "headers": ["Topic", "Finding"], "rows": [["Example", "Evidence-based finding"]]}
+      ]
+    }
+  ],
+  "sources": []
+}

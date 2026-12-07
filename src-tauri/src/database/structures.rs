@@ -6,9 +6,11 @@ use surrealdb::types::{RecordId, SurrealValue, ToSql};
 #[derive(Serialize, Deserialize, SurrealValue)]
 pub struct ConversationDB {
     pub id: Option<RecordId>,
+    #[serde(default)]
+    pub(crate) user_id: Option<RecordId>,
     updated: DateTime<Utc>,
     title: String,
-    messages: Vec<ChatMessage>,
+    messages: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
@@ -17,14 +19,17 @@ pub struct SummaryDB {
     pub title: String,
 }
 
-impl From<Conversation> for ConversationDB {
-    fn from(value: Conversation) -> Self {
-        Self {
-            id: value.id.map(|x| RecordId::parse_simple(&x).unwrap()),
+impl TryFrom<Conversation> for ConversationDB {
+    type Error = anyhow::Error;
+
+    fn try_from(value: Conversation) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: value.id.map(|x| RecordId::parse_simple(&x)).transpose()?,
+            user_id: None,
             updated: value.updated,
             title: value.title,
-            messages: value.messages,
-        }
+            messages: serde_json::to_string(&value.messages)?,
+        })
     }
 }
 
@@ -34,7 +39,7 @@ impl From<ConversationDB> for Conversation {
             id: value.id.map(|x| x.to_sql()),
             updated: value.updated,
             title: value.title,
-            messages: value.messages,
+            messages: serde_json::from_str(&value.messages).unwrap_or_default(),
         }
     }
 }
@@ -47,3 +52,4 @@ impl From<SummaryDB> for Summary {
         }
     }
 }
+

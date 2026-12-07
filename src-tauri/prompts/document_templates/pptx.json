@@ -1,0 +1,25 @@
+{
+  "title": "Example Presentation",
+  "subtitle": "A one-sentence purpose for the presentation.",
+  "sections": [
+    {
+      "heading": "Overview",
+      "blocks": [
+        {"type": "bullet_list", "items": ["First key message", "Second key message", "Third key message"]}
+      ]
+    },
+    {
+      "heading": "Key Findings",
+      "blocks": [
+        {"type": "bullet_list", "items": ["Evidence-backed finding", "Why it matters", "Implication for the audience"]}
+      ]
+    },
+    {
+      "heading": "Conclusion",
+      "blocks": [
+        {"type": "paragraph", "text": "End with the central takeaway and the recommended next step."}
+      ]
+    }
+  ],
+  "sources": []
+}

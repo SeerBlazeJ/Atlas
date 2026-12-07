@@ -1,6 +1,6 @@
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
-use std::{fmt, process::Command};
+use std::{env, fmt, path::PathBuf};
 
 #[derive(Debug)]
 pub struct StringError(pub String);
@@ -12,9 +12,16 @@ impl fmt::Display for StringError {
 
 impl std::error::Error for StringError {}
 
+fn default_max_results() -> u8 { 3 }
+
+fn normalized_max_results(value: u8) -> u8 {
+    if value == 0 { 3 } else { value.clamp(1, 10) }
+}
+
 #[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct WebSearchArgs {
     pub query: String,
+    #[serde(default = "default_max_results")]
     pub max_results: u8,
 }
 
@@ -28,33 +35,28 @@ pub struct ScrapeResult {
 
 pub struct WebSearchTool;
 
-impl Tool for WebSearchTool {
-    const NAME: &'static str = "web_search";
+impl WebSearchTool {
+    /// Direct entry point used by the deterministic direct-call path: runs the tool without an
+    /// agent loop or `ToolContext`. `Tool::call` delegates here, so behaviour is identical.
+    pub async fn run(&self, args: WebSearchArgs) -> Result<String, StringError> {
+        let query = args.query.trim();
+        if query.is_empty() {
+            return Err(StringError("web search query must not be empty".to_string()));
+        }
+        // Keep local-model tool calls bounded even if the model asks for an excessive number.
+        let max_results = normalized_max_results(args.max_results);
 
-    type Error = StringError;
-    type Args = WebSearchArgs;
-    type Output = String;
+        let jar_path = scraper_jar_path()
+            .ok_or_else(|| StringError("Java web scraper JAR was not found. Set ATLAS_SCRAPER_JAR or package the built scraper JAR with Atlas.".to_string()))?;
 
-    async fn call(
-        &self,
-        _context: &mut ToolContext, // USED for advanced too calls, not required here
-        args: Self::Args,
-    ) -> Result<Self::Output, Self::Error> {
-        // Fallback to 3 if the LLM doesn't provide max_results or provides 0
-        let max_results = if args.max_results == 0 {
-            3
-        } else {
-            args.max_results
-        };
-
-        let jar_path = "java-scraper/target/scraper-1.0-SNAPSHOT-jar-with-dependencies.jar";
-
-        let output = Command::new("java")
+        let output = tokio::process::Command::new("java")
             .arg("-jar")
-            .arg(jar_path)
-            .arg(&args.query)
+            .arg(&jar_path)
+            .arg(query)
             .arg(max_results.to_string())
+            .kill_on_drop(true)
             .output()
+            .await
             .map_err(|e| StringError(format!("Failed to execute Java process: {}", e)))?;
 
         if !output.status.success() {
@@ -94,6 +96,44 @@ impl Tool for WebSearchTool {
             Ok(final_context)
         }
     }
+}
+
+
+fn scraper_jar_path() -> Option<PathBuf> {
+    const JAR_NAME: &str = "scraper-1.0-SNAPSHOT-jar-with-dependencies.jar";
+    let mut candidates = Vec::new();
+    if let Ok(p) = env::var("ATLAS_SCRAPER_JAR") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Ok(manifest) = env::var("CARGO_MANIFEST_DIR") {
+        candidates.push(PathBuf::from(&manifest).join("java-scraper/target").join(JAR_NAME));
+        candidates.push(PathBuf::from(&manifest).join("resources").join(JAR_NAME));
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(JAR_NAME));
+            candidates.push(dir.join("resources").join(JAR_NAME));
+        }
+    }
+    candidates.push(PathBuf::from("java-scraper/target").join(JAR_NAME));
+    candidates.push(PathBuf::from("src-tauri/java-scraper/target").join(JAR_NAME));
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+impl Tool for WebSearchTool {
+    const NAME: &'static str = "web_search";
+
+    type Error = StringError;
+    type Args = WebSearchArgs;
+    type Output = String;
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
+        self.run(args).await
+    }
 
     fn description(&self) -> String {
         "Searches the web for real-time information. Use this when you need current facts, news, or specific research that goes beyond your training data. Returns structured Markdown summaries of the top search results.".to_string()
@@ -109,10 +149,35 @@ impl Tool for WebSearchTool {
                 },
                 "max_results": {
                     "type": "integer",
-                    "description": "The number of top articles to read. Default to 3 for deep research."
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 3,
+                    "description": "Optional number of top articles to read; defaults to 3."
                 }
             },
             "required": ["query"]
         })
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_search_defaults_optional_result_count() {
+        let args: WebSearchArgs = serde_json::from_value(serde_json::json!({
+            "query": "G20 leaders declaration"
+        })).unwrap();
+        assert_eq!(args.max_results, 3);
+    }
+
+    #[test]
+    fn web_search_result_count_is_bounded() {
+        assert_eq!(normalized_max_results(0), 3);
+        assert_eq!(normalized_max_results(1), 1);
+        assert_eq!(normalized_max_results(10), 10);
+        assert_eq!(normalized_max_results(25), 10);
     }
 }

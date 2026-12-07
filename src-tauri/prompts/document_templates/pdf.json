@@ -1,0 +1,23 @@
+{
+  "title": "Example Briefing",
+  "subtitle": "A print-friendly description of the document.",
+  "sections": [
+    {
+      "heading": "Overview",
+      "blocks": [
+        {"type": "paragraph", "text": "State the purpose and the central conclusion clearly."},
+        {"type": "numbered_list", "items": ["First important point", "Second important point"]}
+      ]
+    },
+    {
+      "heading": "Evidence and Conclusions",
+      "blocks": [
+        {"type": "paragraph", "text": "Present the main evidence and explain what it supports."},
+        {"type": "quote", "text": "Include a quotation only when it is present in a supplied source."},
+        {"type": "divider"},
+        {"type": "paragraph", "text": "Close with practical conclusions and clearly state any uncertainty."}
+      ]
+    }
+  ],
+  "sources": []
+}

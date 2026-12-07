@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { XCircleIcon, CheckCircleIcon, InfoIcon } from "./icons.jsx";
 
 export default function Toast({ message, type, onClose }) {
   useEffect(() => {
@@ -6,21 +7,12 @@ export default function Toast({ message, type, onClose }) {
     return () => clearTimeout(t);
   }, [onClose]);
 
+  const Icon =
+    type === "error" ? XCircleIcon : type === "success" ? CheckCircleIcon : InfoIcon;
+
   return (
     <div className={`toast toast-${type}`} onClick={onClose}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-        {type === "error" ? (
-          <>
-            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.8" />
-            <path d="M15 9l-6 6M9 9l6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </>
-        ) : (
-          <>
-            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.8" />
-            <path d="M9 12l2 2 4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </>
-        )}
-      </svg>
+      <Icon size={15} />
       <span>{message}</span>
     </div>
   );

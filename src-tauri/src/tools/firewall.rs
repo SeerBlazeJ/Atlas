@@ -1,19 +1,7 @@
-// firewall.rs (Rust integration - exposes firewall_manager.sh as an Atlas tool)
+// firewall.rs - exposes firewall_manager_advanced.sh as an Atlas tool.
 use rig::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
-use std::{fmt, path::PathBuf, process::Command};
-
-/// Resolves the installed Atlas tools directory.
-/// Mirrors install.sh's default DEST ($HOME/.local/share/atlas/tools),
-/// overridable via the ATLAS_TOOLS_DIR env var for custom install locations.
-fn atlas_tools_dir() -> Result<PathBuf, StringError> {
-    if let Ok(dir) = std::env::var("ATLAS_TOOLS_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    let home = std::env::var("HOME")
-        .map_err(|_| StringError("HOME environment variable not set".into()))?;
-    Ok(PathBuf::from(home).join(".local/share/atlas/tools"))
-}
+use std::{env, fmt, path::PathBuf, process::Command};
 
 #[derive(Debug)]
 pub struct StringError(pub String);
@@ -37,6 +25,165 @@ pub struct FirewallArgs {
 
 pub struct FirewallTool;
 
+fn resolve_script_path() -> PathBuf {
+    if let Ok(res_dir) = env::var("TAURI_RESOURCE_DIR") {
+        let candidate = PathBuf::from(res_dir).join("firewall_manager_advanced.sh");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
+    let candidate = PathBuf::from(&manifest_dir)
+        .join("src")
+        .join("tools")
+        .join("firewall_manager_advanced.sh");
+    if candidate.exists() {
+        return candidate;
+    }
+
+    PathBuf::from("src/tools/firewall_manager_advanced.sh")
+}
+
+impl FirewallTool {
+    pub async fn run(&self, args: FirewallArgs) -> Result<String, StringError> {
+        let script = resolve_script_path();
+        if !script.exists() {
+            return Err(StringError(format!(
+                "Firewall script not found at: {}",
+                script.display()
+            )));
+        }
+
+        let read_only_actions = [
+            "status", "list", "logs", "banlist", "report", "help", "watch",
+        ];
+        let is_readonly = read_only_actions
+            .iter()
+            .any(|a| args.action.eq_ignore_ascii_case(a));
+
+        let mut tried_strategies: Vec<String> = Vec::new();
+
+        // --- Strategy A: passwordless sudo ------------------------------------
+        {
+            let mut cmd = Command::new("sudo");
+            cmd.arg("-n")
+                .arg("bash")
+                .arg(&script)
+                .arg(&args.action)
+                .env("FM_ALLOW_NON_ROOT", "0");
+            if let Some(p) = &args.port {
+                cmd.arg(p);
+            }
+            if let Some(ip) = &args.ip {
+                cmd.arg(ip);
+            }
+            if let Some(r) = args.rate {
+                cmd.arg(r.to_string());
+            }
+
+            match cmd.output() {
+                Ok(out) if out.status.success() => {
+                    return extract_json(&out.stdout, &out.stderr);
+                }
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    tried_strategies.push(format!("sudo -n: {}", stderr.trim()));
+                }
+                Err(e) => {
+                    tried_strategies.push(format!("sudo -n exec failed: {e}"));
+                }
+            }
+        }
+
+        // --- Strategy B: no sudo, user-space fallback -------------------------
+        if is_readonly {
+            let mut cmd = Command::new("bash");
+            cmd.arg(&script)
+                .arg(&args.action)
+                .env("FM_ALLOW_NON_ROOT", "1");
+            if let Some(p) = &args.port {
+                cmd.arg(p);
+            }
+            if let Some(ip) = &args.ip {
+                cmd.arg(ip);
+            }
+            if let Some(r) = args.rate {
+                cmd.arg(r.to_string());
+            }
+
+            match cmd.output() {
+                Ok(out) if out.status.success() => {
+                    return extract_json(&out.stdout, &out.stderr);
+                }
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    tried_strategies.push(format!(
+                        "non-root bash: status={} stderr='{}' stdout='{}'",
+                        out.status,
+                        stderr.trim(),
+                        stdout.trim().chars().take(200).collect::<String>()
+                    ));
+                }
+                Err(e) => {
+                    tried_strategies.push(format!("non-root bash exec failed: {e}"));
+                }
+            }
+        }
+
+        let msg = if is_readonly {
+            format!(
+                "firewall_manager: could not run '{}' (readonly mode).\n\
+                 Attempted:\n  - {}\n\
+                 The script path was: {}\n\
+                 Either configure passwordless sudo for firewall-cmd / ufw / iptables,\n\
+                 or make sure the shell script is executable (`chmod +x {}`).",
+                args.action,
+                tried_strategies.join("\n  - "),
+                script.display(),
+                script.display()
+            )
+        } else {
+            format!(
+                "firewall_manager: action '{}' requires root privileges but passwordless sudo is not configured.\n\
+                 Attempted:\n  - {}\n\
+                 To fix this, add a NOPASSWD entry in /etc/sudoers.d/ for your user covering\n\
+                 firewall-cmd / ufw / nft / iptables, or run the command manually with sudo.",
+                args.action,
+                tried_strategies.join("\n  - ")
+            )
+        };
+        Err(StringError(msg))
+    }
+}
+
+fn extract_json(stdout: &[u8], stderr: &[u8]) -> Result<String, StringError> {
+    let stdout_str = String::from_utf8_lossy(stdout);
+    let json = stdout_str
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with('{'));
+    match json {
+        Some(j) => Ok(j.to_string()),
+        None => {
+            let stderr_str = String::from_utf8_lossy(stderr);
+            Err(StringError(format!(
+                "No JSON payload from firewall_manager.\n\
+                 last stdout lines:\n{}\n\
+                 stderr:\n{}",
+                stdout_str
+                    .lines()
+                    .rev()
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                stderr_str.trim()
+            )))
+        }
+    }
+}
+
 impl Tool for FirewallTool {
     const NAME: &'static str = "firewall_manager";
 
@@ -46,51 +193,10 @@ impl Tool for FirewallTool {
 
     async fn call(
         &self,
-        _context: &mut ToolContext, // used for advanced tool calls, not required here
+        _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        // 1. Resolve the installed script path and build the argv
-        //    (passwordless sudo in Atlas)
-        let tools_dir = atlas_tools_dir()?;
-        let script = tools_dir.join("sudo").join("firewall_manager.sh");
-        if !script.is_file() {
-            return Err(StringError(format!(
-                "firewall_manager.sh not found at {} (run install.sh first)",
-                script.display()
-            )));
-        }
-
-        let mut cmd = Command::new("sudo");
-        cmd.arg("-n").arg("bash").arg(&script).arg(&args.action);
-        if let Some(p) = &args.port {
-            cmd.arg(p);
-        }
-        if let Some(ip) = &args.ip {
-            cmd.arg(ip);
-        }
-        if let Some(r) = args.rate {
-            cmd.arg(r.to_string());
-        }
-
-        // 2. Run it and capture stdout/stderr
-        let output = cmd
-            .output()
-            .map_err(|e| StringError(format!("Failed to execute firewall script: {}", e)))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(StringError(format!("firewall_manager failed: {}", stderr)));
-        }
-
-        // 3. Contract: the LAST stdout line is a JSON status object
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let json = stdout
-            .lines()
-            .rev()
-            .find(|l| l.trim_start().starts_with('{'))
-            .ok_or_else(|| StringError("No JSON payload from firewall_manager".into()))?;
-
-        Ok(json.to_string())
+        self.run(args).await
     }
 
     fn description(&self) -> String {

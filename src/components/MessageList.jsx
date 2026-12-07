@@ -1,8 +1,16 @@
 import { useRef } from "react";
 import MessageBubble from "./MessageBubble.jsx";
+import { LogoIcon } from "./icons.jsx";
 
-export default function MessageList({ messages, isStreaming, loadingChat, endRef }) {
+export default function MessageList({ messages, toolCalls = [], isStreaming, loadingChat, endRef }) {
   const innerRef = useRef(null);
+  const toolCallsByTurn = new Map();
+  for (const call of toolCalls) {
+    if (!call.turn_id) continue;
+    const existing = toolCallsByTurn.get(call.turn_id) || [];
+    existing.push(call);
+    toolCallsByTurn.set(call.turn_id, existing);
+  }
 
   return (
     <div className="messages">
@@ -15,15 +23,20 @@ export default function MessageList({ messages, isStreaming, loadingChat, endRef
         ) : messages.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state-icon">
-              <svg width="40" height="40" viewBox="0 0 24 24" fill="none">
-                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-              </svg>
+              <LogoIcon size={26} sw={1.5} />
             </div>
             <h2>What can I help with?</h2>
             <p>Start a conversation with Atlas.</p>
           </div>
         ) : (
-          messages.map((msg) => <MessageBubble key={msg.id} msg={msg} />)
+          messages.map((msg, i) => (
+            <MessageBubble
+              key={msg.id}
+              msg={msg}
+              persistedToolCalls={toolCallsByTurn.get(msg.turnId || msg.turn_id) || []}
+              streaming={isStreaming && i === messages.length - 1 && msg.role === "bot"}
+            />
+          ))
         )}
         <div ref={endRef} />
       </div>

@@ -10,10 +10,13 @@ import org.jsoup.select.Elements;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class ScraperCLI {
     private static final String USER_AGENT = "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/117.0";
-    private static final int TIMEOUT_MS = 8000;
+    private static final int TIMEOUT_MS = 12000;
+    private static final int CONNECTIVITY_TIMEOUT_MS = 2500;
     private static final int MAX_CHAR_LIMIT = 2500; 
 
     static class SearchResult {
@@ -41,6 +44,18 @@ public class ScraperCLI {
 
         List<SearchResult> results = new ArrayList<>();
         Gson gson = new Gson();
+
+        // Distinguish a genuinely unavailable network from an empty search result. Returning a
+        // normal JSON result lets Atlas show the offline state to the model, which can still
+        // answer from its existing knowledge or saved conversation context.
+        if (!hasInternetConnection()) {
+            results.add(new SearchResult(null, null, null,
+                    "OFFLINE: Atlas could not reach the internet. No live search was performed. " +
+                    "Continue with available conversation context and model knowledge, and clearly " +
+                    "state that current facts could not be verified."));
+            System.out.println(gson.toJson(results));
+            return;
+        }
 
         try {
             Document searchDoc = Jsoup.connect("https://lite.duckduckgo.com/lite/")
@@ -76,6 +91,24 @@ public class ScraperCLI {
         }
 
         System.out.println(gson.toJson(results));
+    }
+
+    private static boolean hasInternetConnection() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL("https://www.google.com/generate_204").openConnection();
+            connection.setRequestMethod("HEAD");
+            connection.setConnectTimeout(CONNECTIVITY_TIMEOUT_MS);
+            connection.setReadTimeout(CONNECTIVITY_TIMEOUT_MS);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", USER_AGENT);
+            int status = connection.getResponseCode();
+            return status >= 200 && status < 500;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
     }
 
     private static String scrapeAndConvertToMarkdown(String url) {

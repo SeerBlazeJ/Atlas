@@ -38,8 +38,39 @@ target/
 /src-tauri/target/.rustc_info.json
 **/*.rs.bk
 
+# Java / Maven
+/src-tauri/java-scraper/target/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Model weights and local AI assets (never commit these)
+*.onnx
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+sherpa-onnx-*/
+
+# Generated audio / document artifacts
+*.wav
+*.mp3
+*.docx
+*.pptx
+
+# Local backups and leftover files
+*.bak
+*.orig
+*-bckp.rs
+*_bckp.sh
+/src-tauri/src/providers/report_builder.py
+
 #Project files
 /src-tauri/gen/
 AtlasDB/
-sherpa-onnx-*/
 shell_tools/

@@ -1,3 +1,9 @@
+pub mod direct;
+pub mod history;
 pub mod ollama;
 pub mod openrouter;
+pub mod pipeline;
+pub mod router;
+pub mod stop;
+pub mod settings;
 pub mod structures;

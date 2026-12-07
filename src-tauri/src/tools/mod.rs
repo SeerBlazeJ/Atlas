@@ -1,3 +1,11 @@
+pub mod command_exec;
+pub mod document;
+pub mod file_ops;
+pub mod paths;
 pub mod firewall;
+pub mod python_exec;
 pub mod remember;
+pub mod safeguards;
 pub mod web;
+pub mod retrieval;
+pub mod reminders;

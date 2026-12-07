@@ -25,6 +25,33 @@ pub struct RememberTool {
     pub conversation_id: Option<String>,
 }
 
+impl RememberTool {
+    /// Direct entry point used by the deterministic direct-call path: runs the tool without an
+    /// agent loop or `ToolContext`. `Tool::call` delegates here, so behaviour is identical.
+    pub async fn run(&self, args: RememberArgs) -> Result<String, StringError> {
+        let store = &self.vector_store;
+        let category = args
+            .category
+            .unwrap_or_else(|| "explicit_user_fact".to_string());
+
+        // Explicit "remember" requests are user-level long-term memory. They must survive
+        // chat switches, so do not scope them to the current conversation.
+        save_memory_snippet(
+            &store,
+            &category,
+            &args.fact,
+            None,
+        )
+        .await
+        .map_err(|e| StringError(e.to_string()))?;
+
+        Ok(format!(
+            "Successfully saved to long-term memory: '{}'",
+            args.fact
+        ))
+    }
+}
+
 impl Tool for RememberTool {
     const NAME: &'static str = "remember_information";
     type Args = RememberArgs;
@@ -36,24 +63,7 @@ impl Tool for RememberTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let store = &self.vector_store;
-        let category = args
-            .category
-            .unwrap_or_else(|| "explicit_user_fact".to_string());
-
-        save_memory_snippet(
-            &store,
-            &category,
-            &args.fact,
-            self.conversation_id.as_deref(),
-        )
-        .await
-        .map_err(|e| StringError(e.to_string()))?;
-
-        Ok(format!(
-            "Successfully saved to long-term memory: '{}'",
-            args.fact
-        ))
+        self.run(args).await
     }
 
     fn description(&self) -> String {
