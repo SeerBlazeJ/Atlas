@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::future::Future;
+use std::{collections::HashMap, future::Future};
 use surrealdb::{
     engine::local::Db,
     types::{RecordId, SurrealValue},
@@ -14,6 +14,7 @@ use surrealdb::{
 tokio::task_local! {
     static CURRENT_TURN_ID: String;
     static CURRENT_USER_ID: Option<RecordId>;
+    static CURRENT_USER_ROLE: String;
     static CURRENT_TTS_ENABLED: bool;
 }
 
@@ -22,6 +23,12 @@ pub async fn with_turn_id<F: Future>(turn_id: String, future: F) -> F::Output {
 }
 pub async fn with_user_id<F: Future>(user_id: Option<RecordId>, future: F) -> F::Output {
     CURRENT_USER_ID.scope(user_id, future).await
+}
+pub async fn with_user_role<F: Future>(role: String, future: F) -> F::Output {
+    CURRENT_USER_ROLE.scope(role, future).await
+}
+pub fn current_user_role() -> String {
+    CURRENT_USER_ROLE.try_with(|role| role.clone()).unwrap_or_else(|_| "user".to_string())
 }
 pub async fn with_speech_enabled<F: Future>(enabled: bool, future: F) -> F::Output {
     CURRENT_TTS_ENABLED.scope(enabled, future).await
@@ -43,7 +50,6 @@ fn current_turn_id() -> Option<String> {
 pub(crate) struct ToolCatalogRecord {
     pub(crate) id: Option<RecordId>,
     pub(crate) tool_info: String,
-    pub(crate) embedding: Option<Vec<f64>>,
     pub(crate) is_sudo: bool,
     pub(crate) user_type: String,
     // Optional for compatibility with catalogue rows written by older Atlas builds. Missing
@@ -54,6 +60,16 @@ pub(crate) struct ToolCatalogRecord {
     pub(crate) allowed_user_types: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) managed_by: Option<RecordId>,
+    #[serde(default)]
+    pub(crate) source: Option<String>,
+    #[serde(default)]
+    pub(crate) mcp_server_id: Option<RecordId>,
+    #[serde(default)]
+    pub(crate) mcp_tool_name: Option<String>,
+    #[serde(default)]
+    pub(crate) input_schema: Option<String>,
+    #[serde(default)]
+    pub(crate) active: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, SurrealValue)]
@@ -127,10 +143,29 @@ struct ToolCallWithTool {
 #[derive(Serialize, Deserialize)]
 pub struct ToolRegistryItem {
     pub name: String,
+    pub display_name: String,
     pub tool_info: String,
     pub is_sudo: bool,
     pub is_enabled: bool,
     pub allowed_user_types: Vec<String>,
+    pub source: String,
+    pub active: bool,
+}
+
+#[derive(Serialize, Deserialize, SurrealValue)]
+pub struct UserToolPermission {
+    pub tool_name: String,
+    pub allowed: bool,
+}
+
+#[derive(Serialize, Deserialize, SurrealValue)]
+struct ToolPermissionRecord {
+    id: Option<RecordId>,
+    user_id: RecordId,
+    tool_name: String,
+    allowed: bool,
+    managed_by: Option<RecordId>,
+    updated_at: DateTime<Utc>,
 }
 
 fn parse_chat_record_id(value: &str) -> Option<RecordId> {
@@ -148,207 +183,187 @@ fn catalog_tool_name(tool_info: &str) -> Option<&str> {
     tool_info.lines().next()?.strip_prefix("Atlas tool: ")
 }
 
-/// Load the persistent tool catalogue and cached retrieval embeddings.
+/// Load the persistent metadata/policy registry. No embeddings are stored or loaded here.
 pub(crate) async fn load_tool_catalog(db: &Surreal<Db>) -> Result<Vec<ToolCatalogRecord>, String> {
-    let mut response = db
-        .query("SELECT * FROM tools")
-        .await
-        .map_err(|e| e.to_string())?
-        .check()
-        .map_err(|e| e.to_string())?;
+    let mut response = db.query("SELECT * FROM tools").await.map_err(|e| e.to_string())?
+        .check().map_err(|e| e.to_string())?;
     response.take(0).map_err(|e| e.to_string())
 }
 
-/// Seed/update the built-in tool metadata in one database pass. Existing administrator access
-/// settings are preserved, and a changed description invalidates only the cached embedding.
+/// Seed built-in tool metadata while preserving administrator policy and any MCP metadata.
 pub async fn ensure_tool_catalog(
     db: &Surreal<Db>,
     entries: &[(String, String, bool)],
 ) -> Result<(), String> {
     let catalog = load_tool_catalog(db).await?;
     for (name, tool_info, is_sudo) in entries {
-        let existing = catalog
-            .iter()
-            .find(|record| catalog_tool_name(&record.tool_info) == Some(name.as_str()));
+        let existing = catalog.iter().find(|r| catalog_tool_name(&r.tool_info) == Some(name.as_str()));
         if let Some(existing) = existing {
-            if existing.tool_info == *tool_info && (!is_sudo || existing.is_sudo) {
+            if existing.tool_info == *tool_info && existing.source.as_deref().unwrap_or("builtin") == "builtin" {
                 continue;
             }
-            let id = existing
-                .id
-                .clone()
-                .ok_or_else(|| format!("tool catalogue record for '{name}' has no ID"))?;
-            let description_changed = existing.tool_info != *tool_info;
+            let id = existing.id.clone().ok_or_else(|| format!("tool catalogue record for '{name}' has no ID"))?;
             let updated = ToolCatalogRecord {
-                id: Some(id.clone()),
-                tool_info: tool_info.to_string(),
-                embedding: if description_changed { None } else { existing.embedding.clone() },
-                is_sudo: *is_sudo || existing.is_sudo,
-                user_type: existing.user_type.clone(),
-                is_enabled: existing.is_enabled,
-                allowed_user_types: existing.allowed_user_types.clone(),
-                managed_by: existing.managed_by.clone(),
+                id: Some(id.clone()), tool_info: tool_info.clone(), is_sudo: *is_sudo || existing.is_sudo,
+                user_type: existing.user_type.clone(), is_enabled: existing.is_enabled,
+                allowed_user_types: existing.allowed_user_types.clone(), managed_by: existing.managed_by.clone(),
+                source: Some("builtin".to_string()), mcp_server_id: None, mcp_tool_name: None,
+                input_schema: None, active: Some(true),
             };
-            let _: Option<ToolCatalogRecord> = db
-                .update(id)
-                .content(updated)
-                .await
-                .map_err(|e| e.to_string())?;
+            let _: Option<ToolCatalogRecord> = db.update(id).content(updated).await.map_err(|e| e.to_string())?;
         } else {
             let record = ToolCatalogRecord {
-                id: None,
-                tool_info: tool_info.to_string(),
-                embedding: None,
-                is_sudo: *is_sudo,
-                user_type: "user".to_string(),
-                is_enabled: Some(true),
-                allowed_user_types: Some(vec!["user".to_string(), "admin".to_string()]),
-                managed_by: None,
+                id: None, tool_info: tool_info.clone(), is_sudo: *is_sudo, user_type: "user".to_string(),
+                is_enabled: Some(true), allowed_user_types: Some(vec!["user".to_string(), "admin".to_string()]),
+                managed_by: None, source: Some("builtin".to_string()), mcp_server_id: None,
+                mcp_tool_name: None, input_schema: None, active: Some(true),
             };
-            let _: Option<ToolCatalogRecord> = db
-                .create("tools")
-                .content(record)
-                .await
-                .map_err(|e| e.to_string())?;
+            let _: Option<ToolCatalogRecord> = db.create("tools").content(record).await.map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
-/// A missing policy means enabled for the normal desktop user, preserving existing installs.
-pub(crate) fn tool_catalog_allows(record: &ToolCatalogRecord, user_type: &str) -> bool {
-    if record.is_enabled == Some(false) {
-        return false;
-    }
+fn role_allows(record: &ToolCatalogRecord, user_type: &str) -> bool {
     match record.allowed_user_types.as_ref() {
         Some(roles) => roles.iter().any(|role| role == "*" || role == user_type),
         None => true,
     }
 }
 
-/// Check access for a deterministic Phase 2 dispatch path as well as semantically retrieved
-/// agent tools. A missing entry remains allowed for older installs; a catalogue read failure is
-/// returned to the caller so it can fail closed.
-pub async fn tool_access_allowed(
-    db: &Surreal<Db>,
-    name: &str,
-    user_type: &str,
-) -> Result<bool, String> {
-    let records = load_tool_catalog(db).await?;
-    Ok(records
-        .iter()
-        .find(|record| catalog_tool_name(&record.tool_info) == Some(name))
-        .map(|record| tool_catalog_allows(record, user_type))
-        .unwrap_or(true))
+fn effective_tool_access(record: &ToolCatalogRecord, user_type: &str, user_override: Option<bool>) -> bool {
+    record.is_enabled != Some(false)
+        && record.active != Some(false)
+        && user_override.unwrap_or_else(|| role_allows(record, user_type))
 }
 
-/// Persist a tool's retrieval description and embedding without overwriting administrator-managed
-/// enablement or role access. The stable tool name is the first line of `tool_info`.
-pub(crate) async fn cache_tool_embedding(
-    db: &Surreal<Db>,
-    name: &str,
-    tool_info: &str,
-    is_sudo: bool,
-    embedding: Vec<f64>,
+/// Evaluate the global switch, role default and optional per-account override.
+/// A globally disabled tool always remains disabled; user overrides replace only role defaults.
+pub async fn load_tool_access_map(
+    db: &Surreal<Db>, user_id: Option<&RecordId>, user_type: &str,
+) -> Result<HashMap<String, bool>, String> {
+    let catalog = load_tool_catalog(db).await?;
+    let mut overrides = HashMap::new();
+    // User overrides are stored against users-table records. Admin accounts live in a
+    // separate table and use role defaults only, so do not bind an admin record as users:id.
+    if user_type == "user" {
+        if let Some(user_id) = user_id {
+        let mut q = db.query("SELECT tool_name, allowed FROM tool_permissions WHERE user_id = $user_id")
+            .bind(("user_id", user_id.clone())).await.map_err(|e| e.to_string())?;
+        let values: Vec<UserToolPermission> = q.take(0).map_err(|e| e.to_string())?;
+        overrides = values.into_iter().map(|entry| (entry.tool_name, entry.allowed)).collect();
+        }
+    }
+    let mut map = HashMap::new();
+    for record in catalog {
+        if let Some(name) = catalog_tool_name(&record.tool_info) {
+            let allowed = effective_tool_access(&record, user_type, overrides.get(name).copied());
+            map.insert(name.to_string(), allowed);
+        }
+    }
+    Ok(map)
+}
+
+pub async fn tool_access_allowed(
+    db: &Surreal<Db>, name: &str, user_id: Option<&RecordId>, user_type: &str,
+) -> Result<bool, String> {
+    Ok(load_tool_access_map(db, user_id, user_type).await?.get(name).copied().unwrap_or(false))
+}
+
+/// Admin-only per-user override. `None` removes the override and restores role defaults.
+pub async fn set_user_tool_access(
+    db: &Surreal<Db>, user_id: &RecordId, tool_name: &str, allowed: Option<bool>, admin_id: &RecordId,
 ) -> Result<(), String> {
-    let existing = load_tool_catalog(db)
-        .await?
-        .into_iter()
-        .find(|record| catalog_tool_name(&record.tool_info) == Some(name));
-    if let Some(existing) = existing {
-        let id = existing
-            .id
-            .clone()
-            .ok_or_else(|| "tool catalogue record has no ID".to_string())?;
-        let updated = ToolCatalogRecord {
-            id: Some(id.clone()),
-            tool_info: tool_info.to_string(),
-            embedding: Some(embedding),
-            is_sudo: is_sudo || existing.is_sudo,
-            user_type: existing.user_type,
-            is_enabled: existing.is_enabled,
-            allowed_user_types: existing.allowed_user_types,
-            managed_by: existing.managed_by,
+    let catalog = load_tool_catalog(db).await?;
+    if !catalog.iter().any(|r| catalog_tool_name(&r.tool_info) == Some(tool_name)) {
+        return Err(format!("Tool '{tool_name}' is not registered"));
+    }
+    db.query("DELETE FROM tool_permissions WHERE user_id = $user_id AND tool_name = $tool_name")
+        .bind(("user_id", user_id.clone())).bind(("tool_name", tool_name.to_string()))
+        .await.map_err(|e| e.to_string())?.check().map_err(|e| e.to_string())?;
+    if let Some(allowed) = allowed {
+        let record = ToolPermissionRecord {
+            id: None, user_id: user_id.clone(), tool_name: tool_name.to_string(),
+            allowed, managed_by: Some(admin_id.clone()), updated_at: Utc::now(),
         };
-        let _: Option<ToolCatalogRecord> = db
-            .update(id)
-            .content(updated)
-            .await
-            .map_err(|e| e.to_string())?;
-    } else {
-        let record = ToolCatalogRecord {
-            id: None,
-            tool_info: tool_info.to_string(),
-            embedding: Some(embedding),
-            is_sudo,
-            user_type: "user".to_string(),
-            is_enabled: Some(true),
-            allowed_user_types: Some(vec!["user".to_string(), "admin".to_string()]),
-                managed_by: None,
-        };
-        let _: Option<ToolCatalogRecord> = db
-            .create("tools")
-            .content(record)
-            .await
-            .map_err(|e| e.to_string())?;
+        let _: Option<ToolPermissionRecord> = db.create("tool_permissions").content(record).await.map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-/// Store administrator-managed access policy for a tool. This API is ready for a future admin
-/// screen; policy values are preserved by embedding refreshes and ordinary tool-call auditing.
 pub async fn set_tool_access(
-    db: &Surreal<Db>,
-    name: &str,
-    is_enabled: bool,
-    allowed_user_types: Vec<String>,
-    admin_id: &RecordId,
+    db: &Surreal<Db>, name: &str, is_enabled: bool, allowed_user_types: Vec<String>, admin_id: &RecordId,
 ) -> Result<(), String> {
-    let record = load_tool_catalog(db)
-        .await?
-        .into_iter()
+    let record = load_tool_catalog(db).await?.into_iter()
         .find(|record| catalog_tool_name(&record.tool_info) == Some(name))
         .ok_or_else(|| format!("Tool '{name}' is not registered"))?;
-    let id = record
-        .id
-        .clone()
-        .ok_or_else(|| "tool catalogue record has no ID".to_string())?;
+    let id = record.id.clone().ok_or_else(|| "Tool catalogue record has no ID".to_string())?;
     let updated = ToolCatalogRecord {
-        id: Some(id.clone()),
-        tool_info: record.tool_info,
-        embedding: record.embedding,
-        is_sudo: record.is_sudo,
-        user_type: record.user_type,
-        is_enabled: Some(is_enabled),
-        allowed_user_types: Some(allowed_user_types),
-        managed_by: Some(admin_id.clone()),
+        id: Some(id.clone()), tool_info: record.tool_info, is_sudo: record.is_sudo,
+        user_type: record.user_type, is_enabled: Some(is_enabled),
+        allowed_user_types: Some(allowed_user_types), managed_by: Some(admin_id.clone()),
+        source: record.source, mcp_server_id: record.mcp_server_id, mcp_tool_name: record.mcp_tool_name,
+        input_schema: record.input_schema, active: record.active,
     };
-    let _: Option<ToolCatalogRecord> = db
-        .update(id)
-        .content(updated)
-        .await
-        .map_err(|e| e.to_string())?;
+    let _: Option<ToolCatalogRecord> = db.update(id).content(updated).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Read a UI/admin-friendly projection of the persistent tool registry.
+pub async fn load_user_tool_permissions(db: &Surreal<Db>, user_id: &RecordId) -> Result<Vec<UserToolPermission>, String> {
+    let mut q = db.query("SELECT tool_name, allowed FROM tool_permissions WHERE user_id = $user_id")
+        .bind(("user_id", user_id.clone())).await.map_err(|e| e.to_string())?;
+    let values: Vec<UserToolPermission> = q.take(0).map_err(|e| e.to_string())?;
+    Ok(values)
+}
+
+/// Admin-facing projection of the effective catalogue and source metadata.
 pub async fn load_tool_registry(db: &Surreal<Db>) -> Result<Vec<ToolRegistryItem>, String> {
     let records = load_tool_catalog(db).await?;
-    Ok(records
-        .into_iter()
-        .filter_map(|record| {
-            let name = catalog_tool_name(&record.tool_info)?.to_string();
-            Some(ToolRegistryItem {
-                name,
-                tool_info: record.tool_info,
-                is_sudo: record.is_sudo,
-                is_enabled: record.is_enabled.unwrap_or(true),
-                allowed_user_types: record
-                    .allowed_user_types
-                    .unwrap_or_else(|| vec!["user".to_string(), "admin".to_string()]),
-            })
+    Ok(records.into_iter().filter_map(|record| {
+        let name = catalog_tool_name(&record.tool_info)?.to_string();
+        let source = record.source.unwrap_or_else(|| "builtin".to_string());
+        let display_name = if source == "mcp" {
+            let server_name = record.tool_info.lines()
+                .find_map(|line| line.strip_prefix("MCP server: "))
+                .unwrap_or("External MCP");
+            let remote_name = record.mcp_tool_name.as_deref().unwrap_or(&name);
+            format!("{server_name} / {remote_name}")
+        } else {
+            name.clone()
+        };
+        Some(ToolRegistryItem {
+            name, display_name, tool_info: record.tool_info, is_sudo: record.is_sudo,
+            is_enabled: record.is_enabled.unwrap_or(true),
+            allowed_user_types: record.allowed_user_types.unwrap_or_else(|| vec!["user".to_string(), "admin".to_string()]),
+            source,
+            active: record.active.unwrap_or(true),
         })
-        .collect())
+    }).collect())
+}
+
+/// Install the normal built-in tools as a plain metadata registry. This is used only for
+/// administrator policy and auditing; the agent receives these tools directly, never by RAG.
+pub async fn register_builtin_tool_catalog(db: &Surreal<Db>) -> Result<(), String> {
+    let entries = vec![
+        ("execute_command", "Run a shell command on the local Linux system.", false),
+        ("get_command_help", "Explain command usage, flags and syntax.", false),
+        ("execute_python", "Execute Python code and scripts.", false),
+        ("create_document", "Create validated DOCX, PDF or PPTX documents.", false),
+        ("get_document_template", "Retrieve a document-generation template and schema.", false),
+        ("write_file", "Create or overwrite a file.", false),
+        ("read_file", "Read a local file.", false),
+        ("list_directory", "List files and directories.", false),
+        ("find_files", "Search files by name or pattern.", false),
+        ("web_search", "Search the internet using Atlas web search.", false),
+        ("firewall_manager", "Inspect and manage the system firewall.", true),
+        ("remember_information", "Save a user-approved fact to long-term memory.", false),
+        ("manage_reminders", "Create, list, search, update and delete the current user's reminders.", false),
+        ("mcp_search_tools", "Find tools from administrator-connected MCP servers.", false),
+        ("mcp_call", "Call an administrator-connected MCP server tool by its returned key.", false),
+    ].into_iter().map(|(name, desc, sudo)| {
+        (name.to_string(), format!("Atlas tool: {name}\n{desc}"), sudo)
+    }).collect::<Vec<_>>();
+    ensure_tool_catalog(db, &entries).await
 }
 
 /// Record one completed tool call. The active assistant response ID is read from the async turn
@@ -373,12 +388,15 @@ pub async fn record_tool_call(
         let new_tool = ToolCatalogRecord {
             id: None,
             tool_info: info,
-            embedding: None,
             is_sudo: requires_sudo,
             user_type: "user".to_string(),
-            is_enabled: Some(true),
-            allowed_user_types: Some(vec!["user".to_string(), "admin".to_string()]),
-                managed_by: None,
+            // Unknown tool names must never become executable merely because an attempted
+            // call was logged. An administrator can explicitly approve one in the registry.
+            is_enabled: Some(false),
+            allowed_user_types: Some(Vec::new()),
+            managed_by: None,
+            source: Some("builtin".to_string()), mcp_server_id: None, mcp_tool_name: None,
+            input_schema: None, active: Some(true),
         };
         db.create("tools")
             .content(new_tool)
@@ -535,4 +553,40 @@ pub async fn load_chat_research_context(
         return Ok(String::new());
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+
+    fn tool(roles: Option<Vec<&str>>, enabled: Option<bool>, active: Option<bool>) -> ToolCatalogRecord {
+        ToolCatalogRecord {
+            id: None, tool_info: "Atlas tool: sample".into(), is_sudo: false, user_type: "user".into(),
+            is_enabled: enabled, allowed_user_types: roles.map(|items| items.into_iter().map(str::to_string).collect()),
+            managed_by: None, source: Some("builtin".into()), mcp_server_id: None,
+            mcp_tool_name: None, input_schema: None, active,
+        }
+    }
+
+    #[test]
+    fn role_defaults_control_access_without_an_override() {
+        let record = tool(Some(vec!["admin"]), Some(true), Some(true));
+        assert!(!effective_tool_access(&record, "user", None));
+        assert!(effective_tool_access(&record, "admin", None));
+    }
+
+    #[test]
+    fn per_user_override_replaces_role_default() {
+        let record = tool(Some(vec!["admin"]), Some(true), Some(true));
+        assert!(effective_tool_access(&record, "user", Some(true)));
+        assert!(!effective_tool_access(&record, "admin", Some(false)));
+    }
+
+    #[test]
+    fn global_disable_and_inactive_mcp_tool_cannot_be_overridden() {
+        let disabled = tool(Some(vec!["user"]), Some(false), Some(true));
+        let inactive = tool(Some(vec!["user"]), Some(true), Some(false));
+        assert!(!effective_tool_access(&disabled, "user", Some(true)));
+        assert!(!effective_tool_access(&inactive, "user", Some(true)));
+    }
 }

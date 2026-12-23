@@ -10,7 +10,6 @@
 //! user explicitly asks for). Anything that writes, deletes, installs or reconfigures goes to
 //! the agent.
 
-use crate::database::document_memory::build_vector_store;
 use crate::tools::command_exec::{ExecuteCommandArgs, ExecuteCommandTool};
 use crate::tools::file_ops::{
     FindFilesArgs, FindFilesTool, ListDirArgs, ListDirTool, ReadFileArgs, ReadFileTool,
@@ -517,7 +516,7 @@ pub fn looks_like_remember_request(message: &str) -> Option<String> {
 pub async fn execute(
     call: &DirectCall,
     db: &Surreal<Db>,
-    conversation_id: Option<&str>,
+    _conversation_id: Option<&str>,
 ) -> Result<String, String> {
     match call {
         DirectCall::Command { command } => ExecuteCommandTool
@@ -554,20 +553,10 @@ pub async fn execute(
             })
             .await
             .map_err(|e| e.to_string()),
-        DirectCall::Remember { fact } => {
-            let vector_store =
-                build_vector_store(db).map_err(|e| format!("memory store unavailable: {e}"))?;
-            RememberTool {
-                vector_store,
-                conversation_id: conversation_id.map(|s| s.to_string()),
-            }
-            .run(RememberArgs {
-                fact: fact.clone(),
-                category: None,
-            })
+        DirectCall::Remember { fact } => RememberTool { db: db.clone() }
+            .run(RememberArgs { fact: fact.clone(), category: None })
             .await
-            .map_err(|e| e.to_string())
-        }
+            .map_err(|e| e.to_string()),
     }
 }
 

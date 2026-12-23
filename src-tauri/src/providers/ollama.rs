@@ -21,10 +21,8 @@ use rig::agent::MultiTurnStreamItem;
 use rig::client::{AgentClientExt, Nothing};
 use rig::completion::Prompt;
 use rig::providers::ollama;
-use rig::tool::ToolSet;
-use rig::embeddings::{Embedding, EmbeddingModel, EmbeddingsBuilder, ToolSchema};
-use rig::vector_store::in_memory_store::InMemoryVectorStore;
 use rig::streaming::{StreamedAssistantContent, StreamedUserContent, StreamingChat};
+use rig::tool::server::ToolServer;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -516,12 +514,14 @@ async fn run_direct(
     let tool_name = call.tool_name();
     let tool_args = call.args_json();
     let trace_id = send_tool_start(channel, tool_name, &tool_args);
-    let access_allowed = crate::database::tool_calls::tool_access_allowed(db, tool_name, "user")
-        .await
-        .unwrap_or_else(|error| {
-            eprintln!("[atlas] could not verify access to {tool_name}: {error}");
-            false
-        });
+    let user_id = crate::database::tool_calls::current_user_id();
+    let user_role = crate::database::tool_calls::current_user_role();
+    let access_allowed = crate::database::tool_calls::tool_access_allowed(
+        db, tool_name, user_id.as_ref(), &user_role,
+    ).await.unwrap_or_else(|error| {
+        eprintln!("[atlas] could not verify access to {tool_name}: {error}");
+        false
+    });
     if !access_allowed {
         let error = format!("Error: {tool_name} is disabled or not permitted by the tool registry.");
         let _ = record_tool_call(
@@ -635,205 +635,64 @@ async fn run_slm(
     voice: &mut Option<VoiceModule>,
 ) -> Result<String, String> {
     let agent = if with_tools {
-        // Keep the Phase 2 multi-turn Rig agent and stream loop. The registry only narrows which
-        // existing tools are offered for a prompt. Retrieval is bounded; if there are no stored
-        // access restrictions, failures fall back to the Phase 2 tool list. Unknown/restricted
-        // registry state fails closed rather than accidentally restoring disabled tools.
-        let builder = ollama_client
+        // Built-ins are attached directly to the Phase-2 Rig agent. They never pass through
+        // embeddings, semantic retrieval, or the external MCP catalogue.
+        let user_id = crate::database::tool_calls::current_user_id();
+        let user_role = crate::database::tool_calls::current_user_role();
+        let access = crate::database::tool_calls::load_tool_access_map(db, user_id.as_ref(), &user_role)
+            .await.unwrap_or_else(|error| {
+                eprintln!("[atlas] tool permissions could not be loaded; all tools are withheld: {error}");
+                HashMap::new()
+            });
+
+        // Rig 0.42's ToolServer builder keeps a single type while tools are added, then
+        // supplies a preconfigured handle to AgentBuilder. This lets us build an exact
+        // per-user tool surface without vector retrieval or typestate-changing reassignment.
+        let mut tool_server = ToolServer::new();
+        macro_rules! add_if_allowed {
+            ($tool_name:literal, $tool:expr) => {
+                if access.get($tool_name).copied().unwrap_or(false) {
+                    tool_server = tool_server.tool($tool);
+                }
+            };
+        }
+
+        add_if_allowed!("execute_command", ExecuteCommandTool);
+        add_if_allowed!("get_command_help", GetCommandHelpTool);
+        add_if_allowed!("execute_python", ExecutePythonTool);
+        add_if_allowed!("create_document", document::CreateDocumentTool);
+        add_if_allowed!("get_document_template", document::GetDocumentTemplateTool);
+        add_if_allowed!("write_file", WriteFileTool);
+        add_if_allowed!("read_file", ReadFileTool);
+        add_if_allowed!("list_directory", ListDirTool);
+        add_if_allowed!("find_files", FindFilesTool);
+        add_if_allowed!("web_search", web::WebSearchTool);
+        add_if_allowed!("firewall_manager", firewall::FirewallTool);
+
+        if access.get("remember_information").copied().unwrap_or(false) {
+            tool_server = tool_server.tool(RememberTool { db: db.clone() });
+        }
+        if access.get("manage_reminders").copied().unwrap_or(false) {
+            if let Some(user_id) = user_id.clone() {
+                tool_server = tool_server.tool(ManageRemindersTool { db: db.clone(), user_id });
+            }
+        }
+        // Only two compact dispatcher schemas are exposed. Actual MCP schemas are
+        // returned on demand by mcp_search_tools, then executed by mcp_call.
+        if access.get("mcp_search_tools").copied().unwrap_or(false) {
+            tool_server = tool_server.tool(crate::tools::mcp::McpSearchTools { db: db.clone() });
+        }
+        if access.get("mcp_call").copied().unwrap_or(false) {
+            tool_server = tool_server.tool(crate::tools::mcp::McpCallTool { db: db.clone() });
+        }
+
+        ollama_client
             .agent(model_id)
             .default_max_turns(agent_max_turns(settings))
             .append_preamble(&preamble)
-            .additional_params(slm_params(settings, capabilities));
-
-        let remember = build_vector_store(db).ok().map(|vs| RememberTool {
-            vector_store: vs,
-            conversation_id: conversation_id.clone(),
-        });
-        // Reminder management is attached to the same Phase-2 Rig agent as an additional tool;
-        // it is scoped to the active account and governed by the persistent registry. The
-        // multi-turn stream loop, planner, routing, and provider orchestration are unchanged.
-        let reminder = if let Some(user_id) = crate::database::tool_calls::current_user_id() {
-            let allowed = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                crate::database::tool_calls::tool_access_allowed(db, "manage_reminders", "user"),
-            ).await.ok().and_then(|result| result.ok()).unwrap_or(false);
-            if allowed {
-                Some(ManageRemindersTool { db: db.clone(), user_id, vector_store: build_vector_store(db).ok() })
-            } else { None }
-        } else { None };
-        // Unknown registry state is treated conservatively. The first catalogue read is inside
-        // the timeout too, so a slow/unavailable database cannot hold the first model response.
-        let mut has_registry_restrictions = true;
-        let retrieval_result = match tokio::time::timeout(std::time::Duration::from_secs(4), async {
-            let catalog = crate::database::tool_calls::load_tool_catalog(db).await?;
-            has_registry_restrictions = catalog.iter().any(|record| {
-                record.is_enabled == Some(false)
-                    || record.allowed_user_types.as_ref().is_some_and(|roles| {
-                        !roles.iter().any(|role| role == "*" || role == "user")
-                    })
-            });
-
-            let mut toolset = ToolSet::default();
-            toolset.add_retrieved_tool(ExecuteCommandTool);
-            toolset.add_retrieved_tool(GetCommandHelpTool);
-            toolset.add_retrieved_tool(ExecutePythonTool);
-            toolset.add_retrieved_tool(document::CreateDocumentTool);
-            toolset.add_retrieved_tool(WriteFileTool);
-            toolset.add_retrieved_tool(ReadFileTool);
-            toolset.add_retrieved_tool(ListDirTool);
-            toolset.add_retrieved_tool(FindFilesTool);
-            toolset.add_retrieved_tool(web::WebSearchTool);
-            toolset.add_retrieved_tool(firewall::FirewallTool);
-
-            let embedding_model = crate::database::document_memory::embedding_model()
-                .map_err(|e| e.to_string())?;
-            let schemas = toolset.schemas().map_err(|e| e.to_string())?;
-            let mut missing_schemas: Vec<(ToolSchema, String)> = Vec::new();
-
-            // Reuse persisted vectors only when both their text and dimensionality still match.
-            // Stale or absent embeddings are rebuilt and written back to SurrealDB's tools table.
-            for schema in &schemas {
-                let embedding_text = schema.embedding_docs.join("\n");
-                let tool_info = format!("Atlas tool: {}\n{}", schema.name, embedding_text);
-                let cached = catalog.iter().find(|record| {
-                    record.tool_info.lines().next()
-                        .and_then(|line| line.strip_prefix("Atlas tool: ")) == Some(schema.name.as_str())
-                });
-                let allowed = cached
-                    .map(|record| crate::database::tool_calls::tool_catalog_allows(record, "user"))
-                    .unwrap_or(true);
-                if !allowed {
-                    continue;
-                }
-                let cache_matches = cached
-                    .filter(|record| record.tool_info == tool_info)
-                    .and_then(|record| record.embedding.as_ref())
-                    .is_some_and(|vector| vector.len() == embedding_model.ndims());
-                if !cache_matches {
-                    missing_schemas.push((schema.clone(), tool_info));
-                }
-            }
-
-            if !missing_schemas.is_empty() {
-                let to_embed = missing_schemas
-                    .iter()
-                    .map(|(schema, _)| schema.clone())
-                    .collect::<Vec<_>>();
-                let generated = EmbeddingsBuilder::new(embedding_model.clone())
-                    .documents(to_embed)
-                    .map_err(|e| e.to_string())?
-                    .build()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                for (schema, embeddings) in generated {
-                    let Some(embedding) = embeddings.into_iter().next() else { continue; };
-                    let tool_info = missing_schemas
-                        .iter()
-                        .find(|(missing, _)| missing.name == schema.name)
-                        .map(|(_, info)| info.clone())
-                        .unwrap_or_else(|| format!("Atlas tool: {}\n{}", schema.name, embedding.document));
-                    crate::database::tool_calls::cache_tool_embedding(
-                        db,
-                        &schema.name,
-                        &tool_info,
-                        schema.name == "firewall_manager",
-                        embedding.vec,
-                    )
-                    .await?;
-                }
-            }
-
-            let refreshed_catalog = crate::database::tool_calls::load_tool_catalog(db).await?;
-            let mut index_documents: Vec<(ToolSchema, Vec<Embedding>)> = Vec::new();
-            let mut allowed_tool_count = 0usize;
-            for schema in schemas {
-                let Some(record) = refreshed_catalog.iter().find(|record| {
-                    record.tool_info.lines().next()
-                        .and_then(|line| line.strip_prefix("Atlas tool: ")) == Some(schema.name.as_str())
-                }) else { continue; };
-                if !crate::database::tool_calls::tool_catalog_allows(record, "user") {
-                    continue;
-                }
-                allowed_tool_count += 1;
-                let Some(vector) = record.embedding.as_ref() else { continue; };
-                if vector.len() != embedding_model.ndims() { continue; }
-                let embedding_text = schema.embedding_docs.join("\n");
-                index_documents.push((schema, vec![Embedding {
-                    document: embedding_text,
-                    vec: vector.clone(),
-                }]));
-            }
-
-            if allowed_tool_count == 0 {
-                return Ok::<_, String>(None);
-            }
-            if index_documents.is_empty() {
-                return Err("No valid cached embeddings are available for enabled tools".to_string());
-            }
-            let index = InMemoryVectorStore::from_documents_with_id_f(
-                index_documents,
-                |tool| tool.name.clone(),
-            )
-            .index(embedding_model);
-            Ok::<_, String>(Some((index, toolset)))
-        })
-        .await {
-            Ok(result) => result,
-            Err(_) => Err("tool registry retrieval timed out after 4 seconds".to_string()),
-        };
-
-        match retrieval_result {
-            Ok(Some((index, toolset))) => match (remember, reminder) {
-                (Some(remember_tool), Some(reminder_tool)) => builder.retrieved_tools(5, index, toolset).tool(remember_tool).tool(reminder_tool).build(),
-                (Some(remember_tool), None) => builder.retrieved_tools(5, index, toolset).tool(remember_tool).build(),
-                (None, Some(reminder_tool)) => builder.retrieved_tools(5, index, toolset).tool(reminder_tool).build(),
-                (None, None) => builder.retrieved_tools(5, index, toolset).build(),
-            },
-            Ok(None) => {
-                // All tools are disabled for this role in the persistent registry.
-                match (remember, reminder) {
-                    (Some(remember_tool), Some(reminder_tool)) => builder.tool(remember_tool).tool(reminder_tool).build(),
-                    (Some(remember_tool), None) => builder.tool(remember_tool).build(),
-                    (None, Some(reminder_tool)) => builder.tool(reminder_tool).build(),
-                    (None, None) => builder.build(),
-                }
-            }
-            Err(error) => {
-                eprintln!("[atlas] tool registry retrieval unavailable; degrading to a permission-safe tool set: {error}");
-                if has_registry_restrictions {
-                    // Do not re-expose tools that an administrator disabled if the retrieval
-                    // index is unavailable. The chat still responds, but without registered tools.
-                    match (remember, reminder) {
-                        (Some(remember_tool), Some(reminder_tool)) => builder.tool(remember_tool).tool(reminder_tool).build(),
-                        (Some(remember_tool), None) => builder.tool(remember_tool).build(),
-                        (None, Some(reminder_tool)) => builder.tool(reminder_tool).build(),
-                        (None, None) => builder.build(),
-                    }
-                } else {
-                    let fallback = ollama_client
-                        .agent(model_id)
-                        .default_max_turns(agent_max_turns(settings))
-                        .tool(ExecuteCommandTool)
-                        .tool(GetCommandHelpTool)
-                        .tool(ExecutePythonTool)
-                        .tool(document::CreateDocumentTool)
-                        .tool(WriteFileTool)
-                        .tool(ReadFileTool)
-                        .tool(ListDirTool)
-                        .tool(FindFilesTool)
-                        .tool(web::WebSearchTool)
-                        .tool(firewall::FirewallTool)
-                        .append_preamble(&preamble)
-                        .additional_params(slm_params(settings, capabilities));
-                    match (remember, reminder) {
-                        (Some(remember_tool), Some(reminder_tool)) => fallback.tool(remember_tool).tool(reminder_tool).build(),
-                        (Some(remember_tool), None) => fallback.tool(remember_tool).build(),
-                        (None, Some(reminder_tool)) => fallback.tool(reminder_tool).build(),
-                        (None, None) => fallback.build(),
-                    }
-                }
-            }
-        }
+            .additional_params(slm_params(settings, capabilities))
+            .tool_server_handle(tool_server.run())
+            .build()
     } else {
         ollama_client
             .agent(model_id)
@@ -1060,6 +919,13 @@ async fn run_search_then_answer(
         conversation_id.as_deref(),
     )
     .await;
+    if let Some(reason) = search.denied {
+        let message = format!("I could not search the web, sir: {reason}");
+        pipeline::stage(channel, "Stopped", "");
+        let _ = channel.send(message.clone());
+        speak(voice, &message);
+        return Ok(message);
+    }
     let (prompt, preamble) = if !search.sources.is_empty() {
         let context = pipeline::format_sources(&search.sources, SEARCH_CONTEXT_CHARS);
         (
@@ -1341,32 +1207,78 @@ pub async fn list_ollama_models() -> Vec<String> {
 }
 
 pub async fn set_chat_name(conversation: String) -> Result<String> {
-    // Chat titles are UI metadata, not a reasoning task. Avoid loading another Ollama model just
-    // to name a chat; this also removes a source of RAM contention with the user's selected SLM.
+    // Use the requested lightweight local model for a concise, human-readable title. Naming is
+    // best-effort and must never prevent chat creation, so the caller retains its fallback.
     let first_user = conversation
         .lines()
-        .find_map(|line| {
-            line.strip_prefix("User : ")
-                .or_else(|| line.strip_prefix("User: "))
-        })
+        .find_map(|line| line.strip_prefix("User : ").or_else(|| line.strip_prefix("User: ")))
         .unwrap_or_else(|| conversation.trim());
+    let fallback = fallback_chat_title(first_user);
+    if first_user.trim().is_empty() {
+        return Ok("New Chat".to_string());
+    }
+
+    let generated = async {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()?;
+        let response = client
+            .post(format!("{}/api/generate", ollama_base_url()))
+            .json(&json!({
+                "model": "qwen3.5:0.8b",
+                "prompt": format!(
+                    "Create a short, descriptive title for this chat. Return only the title, no quotes, no explanation. Use 3 to 7 words.\n\nUser message: {}",
+                    first_user.chars().take(1800).collect::<String>()
+                ),
+                "stream": false,
+                "think": false,
+                "options": { "temperature": 0.2, "num_predict": 32 }
+            }))
+            .send()
+            .await?
+            .error_for_status()?;
+        let payload: Value = response.json().await?;
+        let title = payload.get("response").and_then(Value::as_str).unwrap_or("");
+        let title = title
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(&['"', '\'', '`', '#', '*', ' '][..])
+            .trim_end_matches(&['.', ':', ';'][..]);
+        let title: String = title.chars().take(64).collect();
+        Ok::<String, anyhow::Error>(title)
+    }.await;
+    match generated {
+        Ok(title) if !title.trim().is_empty() => Ok(title),
+        Ok(_) => Ok(fallback),
+        Err(error) => {
+            eprintln!("[atlas] Qwen chat-title generation unavailable; using fallback title: {error}");
+            Ok(fallback)
+        }
+    }
+}
+
+fn fallback_chat_title(first_user: &str) -> String {
     let words: Vec<String> = first_user
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_'))
         .filter(|w| !w.is_empty())
         .take(6)
-        .map(|w| w.to_string())
+        .map(str::to_string)
         .collect();
-    if words.is_empty() {
-        Ok("New Chat".to_string())
-    } else {
-        Ok(words.join(" "))
-    }
+    if words.is_empty() { "New Chat".to_string() } else { words.join(" ") }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_chat_title_is_short_and_non_empty() {
+        assert_eq!(fallback_chat_title("Please remember my project preferences"), "Please remember my project preferences");
+        assert_eq!(fallback_chat_title("   "), "New Chat");
+    }
 
     #[test]
     fn tool_result_metadata_is_matched_by_call_id_not_completion_order() {
@@ -1443,9 +1355,12 @@ mod tests {
     #[test]
     fn the_agent_prompt_is_compiled_in_and_short() {
         assert!(EMBEDDED_AGENT_PROMPT.contains("create_document"));
+        assert!(EMBEDDED_AGENT_PROMPT.contains("mcp_search_tools"));
         // The SLM context is 8k tokens shared with history and tool output: keep the prompt lean.
+        // The MCP capability section added in the latest update raised the size, so the budget
+        // is set to fit it while still guarding against unbounded prompt growth.
         assert!(
-            EMBEDDED_AGENT_PROMPT.chars().count() < 3200,
+            EMBEDDED_AGENT_PROMPT.chars().count() < 4600,
             "{} chars",
             EMBEDDED_AGENT_PROMPT.chars().count()
         );

@@ -147,6 +147,7 @@ export default function VoiceInput({ onTranscription, disabled, addToast }) {
         onClick={toggleRecording}
         disabled={disabled || micDenied}
         title={isRecording ? "Stop voice input" : "Start voice input (voice-to-voice)"}
+        aria-label={isRecording ? "Stop voice input" : "Start voice input"}
       >
         {isRecording ? (
           <div className="recording-pulse">

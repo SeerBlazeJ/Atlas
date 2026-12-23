@@ -25,6 +25,8 @@ pub async fn ensure_schema(db: &Surreal<Db>) -> Result<()> {
         "DEFINE TABLE IF NOT EXISTS research_queries SCHEMALESS",
         "DEFINE TABLE IF NOT EXISTS tool_calls SCHEMALESS",
         "DEFINE TABLE IF NOT EXISTS tools SCHEMALESS",
+        "DEFINE TABLE IF NOT EXISTS tool_permissions SCHEMALESS",
+        "DEFINE TABLE IF NOT EXISTS mcp_servers SCHEMALESS",
         "DEFINE TABLE IF NOT EXISTS reminders SCHEMALESS",
         "DEFINE TABLE IF NOT EXISTS memories SCHEMALESS",
         "DEFINE TABLE IF NOT EXISTS documents SCHEMALESS",
@@ -52,6 +54,11 @@ pub async fn ensure_schema(db: &Surreal<Db>) -> Result<()> {
             .await?
             .check()?;
     }
+
+    // Tool discovery no longer uses stored embeddings. Drop the obsolete vectors from the
+    // tool registry and reminder records; the separate long-term memory vector store is retained.
+    db.query("REMOVE FIELD IF EXISTS embedding ON TABLE tools; REMOVE FIELD IF EXISTS embedding ON TABLE reminders")
+        .await?.check()?;
 
     // The logical memories entity has no rows in the current documents-backed RAG store;
     // refresh its constraints to the documented required embedding/user reference.
@@ -100,20 +107,40 @@ pub async fn ensure_schema(db: &Surreal<Db>) -> Result<()> {
         "DEFINE FIELD IF NOT EXISTS turn_id ON TABLE tool_calls TYPE option<string>",
         "DEFINE FIELD IF NOT EXISTS reviewed_by ON TABLE tool_calls TYPE option<record<admin>>",
         "DEFINE FIELD IF NOT EXISTS tool_info ON TABLE tools TYPE string",
-        "DEFINE FIELD IF NOT EXISTS embedding ON TABLE tools TYPE option<array<float>>",
         "DEFINE FIELD IF NOT EXISTS is_sudo ON TABLE tools TYPE bool",
         "DEFINE FIELD IF NOT EXISTS user_type ON TABLE tools TYPE string",
         "DEFINE FIELD IF NOT EXISTS is_enabled ON TABLE tools TYPE option<bool>",
         "DEFINE FIELD IF NOT EXISTS allowed_user_types ON TABLE tools TYPE option<array<string>>",
         "DEFINE FIELD IF NOT EXISTS managed_by ON TABLE tools TYPE option<record<admin>>",
+        "DEFINE FIELD IF NOT EXISTS source ON TABLE tools TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS mcp_server_id ON TABLE tools TYPE option<record<mcp_servers>>",
+        "DEFINE FIELD IF NOT EXISTS mcp_tool_name ON TABLE tools TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS input_schema ON TABLE tools TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS active ON TABLE tools TYPE option<bool>",
         "DEFINE INDEX IF NOT EXISTS tools_tool_info_unique ON TABLE tools FIELDS tool_info UNIQUE",
+        "DEFINE FIELD IF NOT EXISTS user_id ON TABLE tool_permissions TYPE record<users>",
+        "DEFINE FIELD IF NOT EXISTS tool_name ON TABLE tool_permissions TYPE string",
+        "DEFINE FIELD IF NOT EXISTS allowed ON TABLE tool_permissions TYPE bool",
+        "DEFINE FIELD IF NOT EXISTS managed_by ON TABLE tool_permissions TYPE option<record<admin>>",
+        "DEFINE FIELD IF NOT EXISTS updated_at ON TABLE tool_permissions TYPE datetime",
+        "DEFINE INDEX IF NOT EXISTS tool_permissions_user_tool_unique ON TABLE tool_permissions FIELDS user_id, tool_name UNIQUE",
+        "DEFINE FIELD IF NOT EXISTS name ON TABLE mcp_servers TYPE string",
+        "DEFINE FIELD IF NOT EXISTS transport ON TABLE mcp_servers TYPE string",
+        "DEFINE FIELD IF NOT EXISTS endpoint ON TABLE mcp_servers TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS command ON TABLE mcp_servers TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS args_json ON TABLE mcp_servers TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS headers_json ON TABLE mcp_servers TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS env_json ON TABLE mcp_servers TYPE option<string>",
+        "DEFINE FIELD IF NOT EXISTS enabled ON TABLE mcp_servers TYPE bool",
+        "DEFINE FIELD IF NOT EXISTS created_at ON TABLE mcp_servers TYPE datetime",
+        "DEFINE FIELD IF NOT EXISTS updated_at ON TABLE mcp_servers TYPE datetime",
+        "DEFINE FIELD IF NOT EXISTS last_error ON TABLE mcp_servers TYPE option<string>",
         "DEFINE FIELD IF NOT EXISTS title ON TABLE reminders TYPE string",
         "DEFINE FIELD IF NOT EXISTS description ON TABLE reminders TYPE option<string>",
         "DEFINE FIELD IF NOT EXISTS trigger_time ON TABLE reminders TYPE datetime",
         "DEFINE FIELD IF NOT EXISTS recurrence_rule ON TABLE reminders TYPE option<string>",
         "DEFINE FIELD IF NOT EXISTS status ON TABLE reminders TYPE string",
         "DEFINE FIELD IF NOT EXISTS created_at ON TABLE reminders TYPE datetime",
-        "DEFINE FIELD IF NOT EXISTS embedding ON TABLE reminders TYPE option<array<float>>",
         "DEFINE FIELD IF NOT EXISTS user_id ON TABLE reminders TYPE option<record<users>>",
         "DEFINE FIELD IF NOT EXISTS document ON TABLE memories TYPE string",
         "DEFINE FIELD IF NOT EXISTS embedded_text ON TABLE memories TYPE option<string>",

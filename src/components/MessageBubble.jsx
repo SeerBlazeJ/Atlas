@@ -4,6 +4,7 @@ import { BotMessage } from "./MarkdownRenderer.jsx";
 import {
   LogoIcon,
   CopyIcon,
+  CheckIcon,
   ExternalLinkIcon,
   FileIcon,
   ChevronDownIcon,
@@ -94,7 +95,19 @@ function ThinkingSection({ content, isLive }) {
 
   return (
     <div className="thinking-accordion">
-      <div className="thinking-header" onClick={() => setExpanded(!expanded)}>
+      <div
+        className="thinking-header"
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setExpanded(!expanded);
+          }
+        }}
+      >
         <div className="thinking-status">
           <span className={`thinking-pulse ${isLive ? "live" : ""}`} />
           <span>Thinking Process</span>
@@ -102,42 +115,6 @@ function ThinkingSection({ content, isLive }) {
         <ChevronDownIcon size={14} className={`toggle-chevron ${expanded ? "open" : ""}`} />
       </div>
       {expanded && <div className="thinking-body">{content}</div>}
-    </div>
-  );
-}
-
-function ToolTraceCard({ trace }) {
-  const [expanded, setExpanded] = useState(false);
-  const { name, args, status, result } = trace;
-
-  const statusLabel = status === "failed" ? "Failed" : status === "done" || status === "success" ? "Executed" : status === "executing" ? "Running..." : "Calling...";
-  const statusClass = status === "failed" ? "status-failed" : status === "done" || status === "success" ? "status-done" : status === "executing" ? "status-running" : "status-calling";
-  const hasDetails = args || result;
-
-  return (
-    <div className="tool-trace-chip">
-      <div className="tool-trace-header" onClick={() => hasDetails && setExpanded(!expanded)}>
-        <WrenchIcon size={14} className="tool-icon" />
-        <span className="tool-name">{name}</span>
-        <span className={`tool-status ${statusClass}`}>{statusLabel}</span>
-        {hasDetails && <ChevronDownIcon size={12} className={`toggle-chevron ${expanded ? "open" : ""}`} />}
-      </div>
-      {expanded && (
-        <div className="tool-args-preview">
-          {args && (
-            <div>
-              <div className="tool-section-label">Arguments</div>
-              <pre>{JSON.stringify(args, null, 2)}</pre>
-            </div>
-          )}
-          {result && (
-            <div>
-              <div className="tool-section-label">Output</div>
-              <pre className="tool-result-output">{result.length > 2000 ? result.slice(0, 2000) + "\n... (truncated)" : result}</pre>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -297,12 +274,131 @@ function parseBotMessage(text) {
   return { thinkContent, isThinkingLive, fileMatches, toolTraces, cleanText, routeInfo, stages };
 }
 
-function MessageBubble({ msg, streaming, persistedToolCalls = [] }) {
+/* One step in the "Agent activity" timeline: routing, pipeline stages, and
+   tool calls all render as the same primitive — dot, name, status, expandable
+   details — so a complex agentic turn reads as one story. */
+function ActivityItem({ icon: Icon, name, detail, status, args, result, live }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasDetails = args || result;
+  const statusLabel = status === "failed"
+    ? "Failed"
+    : status === "done" || status === "success"
+      ? "Done"
+      : status === "executing" || live
+        ? "Running…"
+        : status || "";
+  const statusClass = status === "failed" ? "failed" : status === "done" || status === "success" ? "done" : "running";
+
+  return (
+    <li className={`activity-item ${statusClass}`}>
+      <span className={`activity-dot ${live ? "pulse" : ""}`} aria-hidden="true">
+        <Icon size={11} />
+      </span>
+      <div className="activity-main">
+        <button
+          type="button"
+          className={`activity-row ${hasDetails ? "expandable" : ""}`}
+          onClick={() => hasDetails && setExpanded(!expanded)}
+          aria-expanded={hasDetails ? expanded : undefined}
+        >
+          <span className="activity-name">{name}</span>
+          {detail && <span className="activity-detail">{detail}</span>}
+          <span className={`activity-chip ${statusClass}`}>{statusLabel}</span>
+          {hasDetails && (
+            <ChevronDownIcon size={12} className={`activity-chevron ${expanded ? "open" : ""}`} />
+          )}
+        </button>
+        {expanded && (
+          <div className="activity-details">
+            {args && (
+              <div>
+                <div className="tool-section-label">Arguments</div>
+                <pre>{JSON.stringify(args, null, 2)}</pre>
+              </div>
+            )}
+            {result && (
+              <div>
+                <div className="tool-section-label">Output</div>
+                <pre className="tool-result-output">{result.length > 2000 ? result.slice(0, 2000) + "\n... (truncated)" : result}</pre>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/* Groups every non-text step of an assistant turn into a single timeline:
+   the routing decision, multi-agent pipeline stages, and tool calls. */
+function ActivityTimeline({ routeInfo, stages, toolTraces, persistedToolCalls = [] }) {
+  const persisted = toolTraces.length === 0 && persistedToolCalls.length > 0;
+  const steps = persisted ? persistedToolCalls.length : toolTraces.length;
+  const total = (routeInfo ? 1 : 0) + (stages.length || 0) + steps;
+  if (total === 0) return null;
+  const running = stages.length > 0 && !stages[stages.length - 1].done;
+  return (
+    <div className="activity">
+      <div className="activity-head">
+        <span>Agent activity</span>
+        <small>{total} {total === 1 ? "step" : "steps"}{running ? " · in progress" : ""}</small>
+      </div>
+      <ol className="activity-list">
+        {routeInfo && (
+          <ActivityItem
+            icon={CompassIcon}
+            name={routeInfo.route}
+            detail={routeInfo.detail}
+            status="done"
+          />
+        )}
+        {stages.map((st, idx) => {
+          const terminal = st.name === "Done" || st.name === "Stopped";
+          const isLast = idx === stages.length - 1;
+          const isRunning = isLast && !terminal;
+          return (
+            <ActivityItem
+              key={`stage-${idx}`}
+              icon={st.name === "Stopped" ? BanIcon : LayersIcon}
+              name={st.name}
+              detail={st.detail}
+              status={isRunning ? "executing" : "done"}
+              live={isRunning}
+            />
+          );
+        })}
+        {persisted
+          ? persistedToolCalls.map((call, idx) => (
+              <ActivityItem
+                key={`${call.called_at || "call"}-${idx}`}
+                icon={WrenchIcon}
+                name={call.name}
+                args={call.input_args}
+                result={call.output_result}
+                status={call.status === "failed" ? "failed" : "done"}
+              />
+            ))
+          : toolTraces.map((t, idx) => (
+              <ActivityItem
+                key={idx}
+                icon={WrenchIcon}
+                name={t.name}
+                args={t.args}
+                result={t.result}
+                status={t.status}
+              />
+            ))}
+      </ol>
+    </div>
+  );
+}
+
+function MessageBubble({ msg, streaming, persistedToolCalls = [], index = 0 }) {
   if (msg.role === "user") {
     return (
-      <div className="message user">
-        <div className="msg-content">
-          <div className="msg-text user-bubble">{msg.text}</div>
+      <div className="turn user" style={{ "--i": Math.min(index, 8) }}>
+        <div className="user-row">
+          <div className="user-bubble">{msg.text}</div>
         </div>
       </div>
     );
@@ -310,81 +406,36 @@ function MessageBubble({ msg, streaming, persistedToolCalls = [] }) {
 
   const { thinkContent, isThinkingLive, fileMatches, toolTraces, cleanText, routeInfo, stages } =
     parseBotMessage(msg.text || "");
+  const stagesWithDone = stages.map((st, i) => ({
+    ...st,
+    done: i < stages.length - 1 || st.name === "Done" || st.name === "Stopped",
+  }));
 
   return (
-    <div className="message bot">
-      <div className="msg-avatar">
-        <LogoIcon size={14} />
+    <div className="turn bot" style={{ "--i": Math.min(index, 8) }}>
+      <div className="turn-gutter">
+        <div className="turn-avatar"><LogoIcon size={14} /></div>
       </div>
-      <div className="msg-content">
-        <div className="msg-label">{msg.model || "Atlas"}</div>
+      <div className="turn-body">
+        <div className="turn-head">
+          <span className="turn-model">{msg.model || "Atlas"}</span>
+          {streaming && (
+            <span className="turn-live"><span className="live-dot" />Generating</span>
+          )}
+        </div>
 
         {/* 1. Thinking Accordion */}
         {thinkContent && (
           <ThinkingSection content={thinkContent} isLive={isThinkingLive} />
         )}
 
-        {/* 1b. Routing-model route */}
-        {routeInfo && (
-          <div className="tool-traces-container">
-            <div className="tool-trace-chip">
-              <div className="tool-trace-header">
-                <CompassIcon size={14} className="tool-icon" />
-                <span className="tool-name">{routeInfo.route}</span>
-                <span className="tool-status status-done">{routeInfo.detail}</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 1c. Multi-agent pipeline progress */}
-        {stages.length > 0 && (
-          <div className="tool-traces-container">
-            {stages.map((st, idx) => {
-              const terminal = st.name === "Done" || st.name === "Stopped";
-              const isLast = idx === stages.length - 1;
-              const running = isLast && !terminal;
-              return (
-                <div className="tool-trace-chip" key={idx}>
-                  <div className="tool-trace-header">
-                    {st.name === "Stopped"
-                      ? <BanIcon size={14} className="tool-icon" />
-                      : <LayersIcon size={14} className="tool-icon" />}
-                    <span className="tool-name">{st.name}</span>
-                    <span className={`tool-status ${running ? "status-running" : "status-done"}`}>
-                      {st.detail || (running ? "Working..." : "")}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* 2. Tool Activity Traces */}
-        {toolTraces.length > 0 && (
-          <div className="tool-traces-container">
-            {toolTraces.map((t, idx) => (
-              <ToolTraceCard key={idx} trace={t} />
-            ))}
-          </div>
-        )}
-        {toolTraces.length === 0 && persistedToolCalls.length > 0 && (
-          <div className="tool-traces-container persisted-response-tools">
-            <div className="response-tool-heading">Tools used in this response</div>
-            {persistedToolCalls.map((call, idx) => (
-              <ToolTraceCard
-                key={`${call.called_at || "call"}-${idx}`}
-                trace={{
-                  name: call.name,
-                  args: call.input_args,
-                  result: call.output_result,
-                  status: call.status === "failed" ? "failed" : "done",
-                }}
-              />
-            ))}
-          </div>
-        )}
+        {/* 2. Routing + pipeline + tool traces as one timeline */}
+        <ActivityTimeline
+          routeInfo={routeInfo}
+          stages={stagesWithDone}
+          toolTraces={toolTraces}
+          persistedToolCalls={persistedToolCalls}
+        />
 
         {/* 3. Main Assistant Response */}
         {msg.text === "" ? (
@@ -412,17 +463,31 @@ function MessageBubble({ msg, streaming, persistedToolCalls = [] }) {
 
         {/* Copy Action */}
         {msg.text && !msg.text.startsWith("Error:") && (
-          <div className="msg-actions">
-            <button
-              className="msg-action"
-              onClick={() => navigator.clipboard?.writeText(cleanText || msg.text)}
-              title="Copy response text"
-            >
-              <CopyIcon size={13} />
-            </button>
-          </div>
+          <MsgCopyAction cleanText={cleanText} fullText={msg.text} />
         )}
       </div>
+    </div>
+  );
+}
+
+/* Copy button with success feedback: icon swap + .copied state, then revert. */
+function MsgCopyAction({ cleanText, fullText }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(cleanText || fullText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="msg-actions">
+      <button
+        className={`msg-action ${copied ? "copied" : ""}`}
+        onClick={copy}
+        title={copied ? "Copied" : "Copy response text"}
+        aria-label={copied ? "Response copied" : "Copy response text"}
+      >
+        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+      </button>
     </div>
   );
 }

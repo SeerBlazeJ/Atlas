@@ -138,14 +138,16 @@ async fn new_chat(
     .await
     .map_err(|e| e.to_string())?;
 
+    let user_role = principal.role.clone();
     let result = crate::database::tool_calls::with_user_id(Some(user_id.clone()),
+        crate::database::tool_calls::with_user_role(user_role,
         crate::database::tool_calls::with_speech_enabled(speech_enabled,
             crate::database::tool_calls::with_turn_id(turn_id.clone(), run_llm(
                 &Vec::new(), &message, on_event, think, runtime_settings.unwrap_or_default(),
                 model_details, db.inner().clone(), Some(id.clone()),
             ))
         )
-    ).await;
+    )).await;
 
     let res = match result {
         Ok(response) => response,
@@ -215,14 +217,16 @@ async fn continue_conversation(
 
     let mut messages = history.messages;
 
+    let user_role = principal.role.clone();
     let res = crate::database::tool_calls::with_user_id(Some(user_id.clone()),
+        crate::database::tool_calls::with_user_role(user_role,
         crate::database::tool_calls::with_speech_enabled(speech_enabled,
             crate::database::tool_calls::with_turn_id(turn_id.clone(), run_llm(
                 &messages, &message, on_event, think, runtime_settings.unwrap_or_default(),
                 model_details, db.inner().clone(), Some(id.clone()),
             ))
         )
-    ).await?;
+    )).await?;
 
     messages.push(ChatMessage {
         role: Role::User,
@@ -424,32 +428,12 @@ async fn user_list_reminders(session_token: String, sessions: tauri::State<'_, A
 #[tauri::command]
 async fn user_create_reminder(input: ReminderInput, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<Reminder, String> {
     let p = users_db::principal(&sessions, &session_token).map_err(|e| e.to_string())?;
-    let row = users_db::create_reminder(&db, &p.id, input).await.map_err(|e| e.to_string())?;
-    let db_for_index = db.inner().clone();
-    let scope = format!("user:{}", p.id.to_sql());
-    let content = format!("Reminder: {}. {}. Trigger: {}. Recurrence: {}", row.title, row.description.clone().unwrap_or_default(), row.trigger_time, row.recurrence_rule.clone().unwrap_or_else(|| "none".into()));
-    tauri::async_runtime::spawn(async move {
-        if let Ok(vs) = build_vector_store(&db_for_index) {
-            let _ = database::document_memory::save_memory_snippet(&vs, "reminder", &content, Some(&scope)).await;
-        }
-    });
-    Ok(row)
+    users_db::create_reminder(&db, &p.id, input).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
 async fn user_update_reminder(id: String, input: ReminderInput, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<(), String> {
     let p = users_db::principal(&sessions, &session_token).map_err(|e| e.to_string())?;
-    users_db::update_reminder(&db, &p.id, &id, input).await.map_err(|e| e.to_string())?;
-    if let Some(updated) = users_db::find_reminder(&db, &p.id, &id).await.map_err(|e| e.to_string())? {
-        let db_for_index = db.inner().clone();
-        let scope = format!("user:{}", p.id.to_sql());
-        let content = format!("Reminder: {}. {}. Trigger: {}. Recurrence: {}", updated.title, updated.description.clone().unwrap_or_default(), updated.trigger_time, updated.recurrence_rule.clone().unwrap_or_else(|| "none".into()));
-        tauri::async_runtime::spawn(async move {
-            if let Ok(vs) = build_vector_store(&db_for_index) {
-                let _ = database::document_memory::save_memory_snippet(&vs, "reminder", &content, Some(&scope)).await;
-            }
-        });
-    }
-    Ok(())
+    users_db::update_reminder(&db, &p.id, &id, input).await.map_err(|e| e.to_string())
 }
 #[tauri::command]
 async fn user_delete_reminder(id: String, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<(), String> {
@@ -459,16 +443,18 @@ async fn user_delete_reminder(id: String, session_token: String, sessions: tauri
 #[tauri::command]
 async fn user_search_reminders(query: String, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<serde_json::Value, String> {
     let p = users_db::principal(&sessions, &session_token).map_err(|e| e.to_string())?;
-    let scope = format!("user:{}", p.id.to_sql());
-    let matches = if let Ok(vs) = build_vector_store(&db) { database::document_memory::recall_memories(&vs, &query, 8, Some(&scope)).await } else { Vec::new() };
+    let lower_query = query.trim().to_lowercase();
+    if lower_query.is_empty() { return Err("Provide a search query".into()); }
+    let words: Vec<String> = lower_query.split_whitespace().map(str::to_string).filter(|w| w.len() > 1).collect();
     let reminders = users_db::list_reminders(&db, &p.id).await.map_err(|e| e.to_string())?;
-    let relevant: Vec<_> = reminders.into_iter().filter(|r| {
-        let text = format!("{} {}", r.title, r.description.clone().unwrap_or_default()).to_lowercase();
-        text.contains(&query.to_lowercase()) || matches.iter().any(|m| m.to_lowercase().contains(&r.title.to_lowercase()))
+    let mut scored: Vec<(usize, Reminder)> = reminders.into_iter().filter_map(|reminder| {
+        let text = format!("{} {}", reminder.title, reminder.description.as_deref().unwrap_or("")).to_lowercase();
+        let score = words.iter().filter(|word| text.contains(word.as_str())).count();
+        (score > 0 || text.contains(&lower_query)).then_some((score, reminder))
     }).collect();
-    let current_titles: Vec<String> = relevant.iter().map(|r| r.title.to_lowercase()).collect();
-    let current_matches: Vec<String> = matches.into_iter().filter(|m| current_titles.iter().any(|title| m.to_lowercase().contains(title))).collect();
-    Ok(serde_json::json!({"reminders": relevant, "rag_matches": current_matches}))
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    let matches: Vec<Reminder> = scored.into_iter().map(|(_, row)| row).collect();
+    Ok(serde_json::json!({"reminders": matches}))
 }
 fn require_admin(sessions: &AuthSessions, token: &str) -> Result<users_db::Principal, String> {
     let p = users_db::principal(sessions, token).map_err(|e| e.to_string())?;
@@ -496,6 +482,43 @@ async fn admin_set_tool_access(name: String, is_enabled: bool, allowed_user_type
     if allowed_user_types.iter().any(|r| !["user", "admin"].contains(&r.as_str())) { return Err("Unknown user role".into()); }
     crate::database::tool_calls::set_tool_access(&db, &name, is_enabled, allowed_user_types, &admin.id).await
 }
+#[tauri::command]
+async fn admin_list_user_tool_access(user_id: String, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<Vec<crate::database::tool_calls::UserToolPermission>, String> {
+    require_admin(&sessions, &session_token)?;
+    let user_id = surrealdb::types::RecordId::parse_simple(&user_id).map_err(|e| e.to_string())?;
+    crate::database::tool_calls::load_user_tool_permissions(&db, &user_id).await
+}
+#[tauri::command]
+async fn admin_set_user_tool_access(user_id: String, tool_name: String, allowed: Option<bool>, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<(), String> {
+    let admin = require_admin(&sessions, &session_token)?;
+    // Only user accounts can receive per-user overrides through the UI.
+    let user_rid = surrealdb::types::RecordId::parse_simple(&user_id).map_err(|e| e.to_string())?;
+    let mut q = db.query("SELECT id FROM users WHERE id = $id LIMIT 1").bind(("id", user_rid.clone())).await.map_err(|e| e.to_string())?;
+    let found: Vec<serde_json::Value> = q.take(0).map_err(|e| e.to_string())?;
+    if found.is_empty() { return Err("User account was not found".into()); }
+    crate::database::tool_calls::set_user_tool_access(&db, &user_rid, &tool_name, allowed, &admin.id).await
+}
+#[tauri::command]
+async fn admin_list_mcp_servers(session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<Vec<crate::tools::mcp::McpServerView>, String> {
+    require_admin(&sessions, &session_token)?;
+    crate::tools::mcp::list_servers(&db).await
+}
+#[tauri::command]
+async fn admin_save_mcp_server(input: crate::tools::mcp::McpServerInput, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<crate::tools::mcp::McpServerView, String> {
+    require_admin(&sessions, &session_token)?;
+    crate::tools::mcp::save_server(&db, input).await
+}
+#[tauri::command]
+async fn admin_delete_mcp_server(id: String, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<(), String> {
+    require_admin(&sessions, &session_token)?;
+    crate::tools::mcp::delete_server(&db, &id).await
+}
+#[tauri::command]
+async fn admin_test_mcp_server(id: String, session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<crate::tools::mcp::McpTestResult, String> {
+    require_admin(&sessions, &session_token)?;
+    crate::tools::mcp::test_server(&db, &id).await
+}
+
 #[tauri::command]
 async fn admin_system_logs(session_token: String, sessions: tauri::State<'_, AuthSessions>, db: tauri::State<'_, Surreal<Db>>) -> Result<serde_json::Value, String> {
     let admin = require_admin(&sessions, &session_token)?;
@@ -600,6 +623,9 @@ fn stop_ollama() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Load project-level settings before starting Ollama or constructing any RAG clients.
+    // In `tauri dev`, Cargo commonly runs from `src-tauri/`, while `.env` lives one level up.
+    let _ = dotenvy::from_path("../.env").or_else(|_| dotenvy::dotenv().map(|_| ()));
     start_local_services();
 
     tauri::Builder::default()
@@ -625,7 +651,7 @@ pub fn run() {
                 crate::database::schema::ensure_schema(&db)
                     .await
                     .expect("Failed to apply Atlas database schema");
-                if let Err(error) = crate::tools::retrieval::register_builtin_tool_catalog(&db).await {
+                if let Err(error) = crate::database::tool_calls::register_builtin_tool_catalog(&db).await {
                     eprintln!("[atlas] could not seed the built-in tool registry: {error}");
                 }
                 app.manage(db.clone());
@@ -639,7 +665,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             auth_admin_exists, auth_bootstrap_admin, auth_signup, auth_login, auth_logout,
             user_update_preferences, user_list_reminders, user_create_reminder, user_update_reminder, user_delete_reminder, user_search_reminders,
-            admin_list_users, admin_set_user_suspended, admin_list_tools, admin_set_tool_access, admin_system_logs,
+            admin_list_users, admin_set_user_suspended, admin_list_tools, admin_set_tool_access,
+            admin_list_user_tool_access, admin_set_user_tool_access,
+            admin_list_mcp_servers, admin_save_mcp_server, admin_delete_mcp_server, admin_test_mcp_server,
+            admin_system_logs,
             new_chat,
             continue_conversation,
             list_models,

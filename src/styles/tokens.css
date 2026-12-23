@@ -1,0 +1,369 @@
+/* ============================================================
+   Atlas — "Tide" design tokens (deep-sea navy + teal palette)
+   Source palette (user-provided): #071B2B deep navy ground,
+   #167D8D teal accent, #B9E4E8 pale aqua, #EEEEEE light ground.
+   Derived tints keep every text pair AA-compliant — see
+   scripts/contrast_check_tide.py (28/28 pairs pass).
+
+   Design language: GNOME × macOS hybrid, trackpad-first.
+   Soft radii, navy-tinted layered shadows, translucent "glass"
+   chrome (small floating surfaces only), generous hit targets,
+   overlay scrollbars.  Dark ink-on-teal is forbidden (3.9:1) —
+   teal fills always carry white ink.
+   ============================================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Layers (opaque, vertically graded: lighter top → darker bottom) ---- */
+  --bg: #071b2b;
+  --surface: #132636;                          /* sidebar, research rail   */
+  --surface-grad: linear-gradient(180deg, #162b3c 0%, #112230 100%);
+  --surface-2: #1b2d3c;                        /* cards inside a surface   */
+  --raised: #223442;                           /* popovers, modals, toasts */
+  --raised-grad: linear-gradient(180deg, #263947 0%, #1e3040 100%);
+  --raised-hover: #2c3f4e;
+  --inset: #051420;                            /* inputs, wells, code      */
+  --inset-grad: linear-gradient(180deg, #051624 0%, #04101b 100%);
+  --code-bg: #0e2231;
+  --code-header: #0a1c29;
+
+  /* ---- Lines & edges (aqua-tinted hairlines) ---- */
+  --border: #b9e4e816;
+  --border-strong: #b9e4e826;
+  --hover: #b9e4e80d;
+  --active-bg: #b9e4e81a;
+  --overlay: #020e17ad;                        /* dimmed backdrop          */
+  --highlight: rgba(185, 228, 232, 0.07);      /* 1px top edge light       */
+  --highlight-strong: rgba(185, 228, 232, 0.11);
+  --edge: inset 0 1px 0 var(--highlight);
+  --edge-strong: inset 0 1px 0 var(--highlight-strong);
+
+  /* ---- Ink (all AA-checked on their layer) ---- */
+  --text: #edf4f6;
+  --text-2: #abc2ca;
+  --text-3: #92afb9;
+
+  /* ---- Brand accent: tide teal (#167D8D → #50ADBB on dark) ---- */
+  --accent: #50adbb;                           /* text/icons on dark (5.9:1) */
+  --accent-strong: #167d8d;                    /* filled button bg (white 4.8:1) */
+  --accent-strong-hover: #1a93a4;
+  --accent-deep: #0d5560;                      /* deep tints, active fills */
+  --accent-soft: #167d8d21;
+  --accent-border: #167d8d4d;
+  --accent-glow: 0 0 0 3px #167d8d26;          /* static focus halo        */
+  --on-accent: #ffffff;                        /* ink on teal fills        */
+
+  /* ---- Static accent sheen for key surfaces (auth card, composer,
+          modals, active items). Painted once as background-image. FREE. ---- */
+  --sheen: radial-gradient(130% 100% at 10% 0%, #167d8d1f 0%, transparent 55%);
+  --sheen-soft: radial-gradient(120% 90% at 8% 0%, #167d8d14 0%, transparent 52%);
+  --sheen-raised: radial-gradient(110% 80% at 50% 0%, #167d8d18 0%, transparent 58%);
+
+  /* ---- Status ---- */
+  --success: #4cc38a;
+  --success-soft: #4cc38a1c;
+  --danger: #ec7578;
+  --danger-soft: #ec75781f;
+  --error-text: #f3b1b3;
+  --error-bg: #ec757814;
+  --warning: #f0b077;
+  --online: #4cc38a;
+
+  /* ---- Chat + content ---- */
+  --bubble-user: #167d8d1f;
+  --bubble-user-border: #167d8d3a;
+  --selection: #167d8d4d;
+  --sb-thumb: #b9e4e81f;
+  --sb-thumb-hover: #b9e4e838;
+  --inline-bg: #b9e4e80f;
+  --inline-border: #b9e4e81c;
+  --inline-text: #dcebee;
+
+  /* ---- File-type tints ---- */
+  --tint-pdf: #f4516c21; --c-pdf: #f58ea0;
+  --tint-word: #6090fa21; --c-word: #8fb0fb;
+  --tint-ppt: #f0923a21; --c-ppt: #f0b077;
+  --tint-code: #a77cf821; --c-code: #bfa4fa;
+  --tint-file: #167d8d24; --c-file: #6fc6d4;
+  --code-border: #b9e4e814;
+  --code-text: #dfeef1;
+
+  /* ---- Type ---- */
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono",
+    "Cascadia Code", "Segoe UI Mono", Menlo, Consolas, monospace;
+  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px;
+  --fs-16: 16px; --fs-17: 17px; --fs-18: 18px; --fs-20: 20px; --fs-24: 24px;
+
+  /* ---- Spacing scale (4 / 8 / 12 / 16 / 24 / 32 / 48) ---- */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+
+  /* ---- Radius: GNOME/macOS softness (buttons read as pills, panels float) -- */
+  --r-xs: 8px; --r-sm: 10px; --r-md: 13px; --r-lg: 16px;
+  --r-xl: 22px; --r-2xl: 28px; --r-full: 999px;
+
+  /* ---- Shadows: navy-tinted, layered, macOS-soft ---- */
+  --shadow-1: 0 1px 2px #020e1666, 0 8px 24px -12px #020e1680;
+  --shadow-2: 0 2px 8px #020e1659, 0 16px 48px -16px #020e16a6;
+  --shadow-3: 0 4px 12px #020e164d, 0 28px 72px -24px #020e16b3;
+
+  /* ---- Glass chrome (macOS vibrancy feel on floating bars only) ---- */
+  --glass: #0a1d2bd0;
+  --glass-border: #b9e4e81f;
+  --glass-blur: blur(18px) saturate(1.35);
+
+  /* ---- Motion ---- */
+  --dur-1: 140ms; --dur-2: 180ms; --dur-3: 220ms; --dur-4: 300ms; --dur-5: 380ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);            /* signature out-curve  */
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.44, 1);  /* small overshoot      */
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);            /* entrances/exits      */
+  --stagger: 36ms;
+
+  --tr: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease), fill var(--dur-1) var(--ease);
+  --tr-t: var(--tr), transform var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+
+  /* ---- v4 "Tide" structure: roomier rails for trackpad hands ---- */
+  --rail-w: 68px;
+  --column-w: 288px;
+  --research-w: 336px;
+  --aurora:
+    radial-gradient(85% 70% at 78% 10%, #167d8d22 0%, transparent 58%),
+    radial-gradient(75% 65% at 12% 88%, #0d556038 0%, transparent 62%),
+    radial-gradient(120% 85% at 50% 0%, #50adbb18 0%, transparent 55%);
+}
+
+/* ============ Light theme (explicit preference) ============ */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eeeeee;
+  --surface: #f6f7f7;
+  --surface-grad: linear-gradient(180deg, #f8f9f9 0%, #eff1f1 100%);
+  --surface-2: #e4e8e9;
+  --raised: #ffffff;
+  --raised-grad: linear-gradient(180deg, #ffffff 0%, #f5f8f8 100%);
+  --raised-hover: #eef3f4;
+  --inset: #e2e8e9;
+  --inset-grad: linear-gradient(180deg, #e6ebed 0%, #dde4e6 100%);
+  --code-bg: #f0f4f5;
+  --code-header: #e7edef;
+  --border: #071b2b17;
+  --border-strong: #071b2b26;
+  --hover: #071b2b0b;
+  --active-bg: #071b2b12;
+  --overlay: #071b2b9e;
+  --highlight: rgba(255, 255, 255, 0.9);
+  --highlight-strong: rgba(255, 255, 255, 0.98);
+  --edge: inset 0 1px 0 var(--highlight);
+  --edge-strong: inset 0 1px 0 var(--highlight-strong);
+  --text: #071b2b;
+  --text-2: #233c4c;
+  --text-3: #2f4a5a;
+  --accent: #105764;                    /* AA as text on paper (7.0:1); white on fill (7.2:1) */
+  --accent-strong: #167d8d;
+  --accent-strong-hover: #12697a;
+  --accent-deep: #0d5560;
+  --accent-soft: #167d8d17;
+  --accent-border: #167d8d44;
+  --accent-glow: 0 0 0 3px #167d8d1c;
+  --on-accent: #ffffff;
+  --sheen: radial-gradient(130% 100% at 10% 0%, #167d8d12 0%, transparent 55%);
+  --sheen-soft: radial-gradient(120% 90% at 8% 0%, #167d8d0b 0%, transparent 52%);
+  --sheen-raised: radial-gradient(110% 80% at 50% 0%, #167d8d0f 0%, transparent 58%);
+  --success: #0e7a4a;
+  --success-soft: #0e7a4a17;
+  --danger: #923236;
+  --danger-soft: #c03a3a14;
+  --error-text: #7d282c;
+  --error-bg: #c03a3a0f;
+  --warning: #96520e;
+  --online: #0e7a4a;
+  --bubble-user: #167d8d14;
+  --bubble-user-border: #167d8d26;
+  --selection: #167d8d33;
+  --sb-thumb: #071b2b2e;
+  --sb-thumb-hover: #071b2b47;
+  --inline-bg: #071b2b0a;
+  --inline-border: #071b2b14;
+  --inline-text: #233c4c;
+  --tint-pdf: #c73a5221; --c-pdf: #b02e44;
+  --tint-word: #3563d921; --c-word: #3563d9;
+  --tint-ppt: #b2621021; --c-ppt: #96520e;
+  --tint-code: #7c4dd421; --c-code: #6b3ec0;
+  --tint-file: #167d8d1f; --c-file: #105764;
+  --code-border: #071b2b1a;
+  --code-text: #233c4c;
+  --shadow-1: 0 1px 2px #071b2b14, 0 8px 24px -12px #071b2b2b;
+  --shadow-2: 0 2px 8px #071b2b12, 0 16px 48px -16px #071b2b3d;
+  --shadow-3: 0 4px 12px #071b2b12, 0 28px 72px -24px #071b2b4d;
+  --glass: #f4f7f7d9;
+  --glass-border: #071b2b1a;
+  --aurora:
+    radial-gradient(85% 70% at 78% 10%, #167d8d10 0%, transparent 58%),
+    radial-gradient(75% 65% at 12% 88%, #167d8d14 0%, transparent 62%),
+    radial-gradient(120% 85% at 50% 0%, #167d8d0a 0%, transparent 55%);
+}
+
+/* ============ Light theme (system preference) ============ */
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    color-scheme: light;
+    --bg: #eeeeee;
+    --surface: #f6f7f7;
+    --surface-grad: linear-gradient(180deg, #f8f9f9 0%, #eff1f1 100%);
+    --surface-2: #e4e8e9;
+    --raised: #ffffff;
+    --raised-grad: linear-gradient(180deg, #ffffff 0%, #f5f8f8 100%);
+    --raised-hover: #eef3f4;
+    --inset: #e2e8e9;
+    --inset-grad: linear-gradient(180deg, #e6ebed 0%, #dde4e6 100%);
+    --code-bg: #f0f4f5;
+    --code-header: #e7edef;
+    --border: #071b2b17;
+    --border-strong: #071b2b26;
+    --hover: #071b2b0b;
+    --active-bg: #071b2b12;
+    --overlay: #071b2b9e;
+    --highlight: rgba(255, 255, 255, 0.9);
+    --highlight-strong: rgba(255, 255, 255, 0.98);
+    --edge: inset 0 1px 0 var(--highlight);
+    --edge-strong: inset 0 1px 0 var(--highlight-strong);
+    --text: #071b2b;
+    --text-2: #233c4c;
+    --text-3: #2f4a5a;
+    --accent: #105764;
+    --accent-strong: #167d8d;
+    --accent-strong-hover: #12697a;
+    --accent-deep: #0d5560;
+    --accent-soft: #167d8d17;
+    --accent-border: #167d8d44;
+    --accent-glow: 0 0 0 3px #167d8d1c;
+    --on-accent: #ffffff;
+    --sheen: radial-gradient(130% 100% at 10% 0%, #167d8d12 0%, transparent 55%);
+    --sheen-soft: radial-gradient(120% 90% at 8% 0%, #167d8d0b 0%, transparent 52%);
+    --sheen-raised: radial-gradient(110% 80% at 50% 0%, #167d8d0f 0%, transparent 58%);
+    --success: #0e7a4a;
+    --success-soft: #0e7a4a17;
+    --danger: #923236;
+    --danger-soft: #c03a3a14;
+    --error-text: #7d282c;
+    --error-bg: #c03a3a0f;
+    --warning: #96520e;
+    --online: #0e7a4a;
+    --bubble-user: #167d8d14;
+    --bubble-user-border: #167d8d26;
+    --selection: #167d8d33;
+    --sb-thumb: #071b2b2e;
+    --sb-thumb-hover: #071b2b47;
+    --inline-bg: #071b2b0a;
+    --inline-border: #071b2b14;
+    --inline-text: #233c4c;
+    --tint-pdf: #c73a5221; --c-pdf: #b02e44;
+    --tint-word: #3563d921; --c-word: #3563d9;
+    --tint-ppt: #b2621021; --c-ppt: #96520e;
+    --tint-code: #7c4dd421; --c-code: #6b3ec0;
+    --tint-file: #167d8d1f; --c-file: #105764;
+    --code-border: #071b2b1a;
+    --code-text: #233c4c;
+    --shadow-1: 0 1px 2px #071b2b14, 0 8px 24px -12px #071b2b2b;
+    --shadow-2: 0 2px 8px #071b2b12, 0 16px 48px -16px #071b2b3d;
+    --shadow-3: 0 4px 12px #071b2b12, 0 28px 72px -24px #071b2b4d;
+    --glass: #f4f7f7d9;
+    --glass-border: #071b2b1a;
+    --aurora:
+      radial-gradient(85% 70% at 78% 10%, #167d8d10 0%, transparent 58%),
+      radial-gradient(75% 65% at 12% 88%, #167d8d14 0%, transparent 62%),
+      radial-gradient(120% 85% at 50% 0%, #167d8d0a 0%, transparent 55%);
+  }
+}
+
+/* ============ Base ============ */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+html, body, #root { height: 100%; width: 100%; overflow: hidden; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: var(--fs-14);
+  line-height: 1.6;
+  letter-spacing: -0.011em;
+  text-rendering: optimizeLegibility;
+}
+button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; font-size: inherit; }
+input, textarea, select { font-family: inherit; font-size: inherit; }
+
+/* Trackpad-first scrolling: momentum feel, no accidental page overscroll,
+   hairline overlay scrollbars that only respond when touched. */
+* { overscroll-behavior: contain; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--sb-thumb);
+  border-radius: var(--r-full);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
+* { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
+::selection { background: var(--selection); color: var(--text); }
+
+:focus { outline: none; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible,
+a:focus-visible, summary:focus-visible, [role="button"]:focus-visible,
+.thinking-toggle:focus-visible, .history-item:focus-visible, .model-option:focus-visible,
+.command-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
+.app { display: flex; height: 100vh; position: relative; background: var(--bg); }
+
+/* ============ Global motion helpers ============ */
+
+/* Pause every idle animation when the window is not visible.
+   [data-window-hidden] is toggled by a visibilitychange listener in App.jsx. */
+:root[data-window-hidden="true"] *,
+:root[data-window-hidden="true"] *::before,
+:root[data-window-hidden="true"] *::after {
+  animation-play-state: paused !important;
+}
+
+/* One-shot cross-fade when switching themes (class added for ~350ms in App.jsx).
+   Cost: temporary transition on paint-only properties; no ongoing cost. */
+.theme-transition,
+.theme-transition *,
+.theme-transition *::before,
+.theme-transition *::after {
+  transition: background-color 240ms var(--ease), color 240ms var(--ease),
+    border-color 240ms var(--ease), fill 240ms var(--ease) !important;
+  transition-delay: 0ms !important;
+}
+
+/* Staggered reveal: set --i (0,1,2…) inline; capped so long lists never
+   accumulate delay. Cost: transform/opacity only — free. */
+.stagger-item {
+  animation: stagger-in var(--dur-4) var(--ease) both;
+  animation-delay: calc(min(var(--i, 0), 10) * var(--stagger));
+}
+@keyframes stagger-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ============ Reduced motion: collapse everything to instant ============ */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

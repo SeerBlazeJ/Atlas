@@ -17,6 +17,7 @@ pub struct ConversationDB {
 pub struct SummaryDB {
     pub id: RecordId,
     pub title: String,
+    pub updated: DateTime<Utc>,
 }
 
 impl TryFrom<Conversation> for ConversationDB {
@@ -49,6 +50,7 @@ impl From<SummaryDB> for Summary {
         Self {
             id: value.id.to_sql(),
             title: value.title,
+            updated: value.updated,
         }
     }
 }

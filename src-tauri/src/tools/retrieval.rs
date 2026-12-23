@@ -40,6 +40,8 @@ impl_tool_embedding!(crate::tools::python_exec::ExecutePythonTool,
     "Execute Python code or scripts, run calculations, process data, and test Python programs.");
 impl_tool_embedding!(crate::tools::document::CreateDocumentTool,
     "Create structured DOCX, PDF, or PPTX documents and presentations from validated JSON document content.");
+impl_tool_embedding!(crate::tools::document::GetDocumentTemplateTool,
+    "Retrieve the required JSON schema, content structure, and generation instructions for DOCX, PDF, or PPTX document creation. Use before creating a document so content matches the builder contract.");
 impl_tool_embedding!(crate::tools::file_ops::WriteFileTool,
     "Create or overwrite a text or source-code file at a requested path.");
 impl_tool_embedding!(crate::tools::file_ops::ReadFileTool,
@@ -62,6 +64,7 @@ pub async fn register_builtin_tool_catalog(db: &Surreal<Db>) -> Result<(), Strin
     toolset.add_retrieved_tool(crate::tools::command_exec::GetCommandHelpTool);
     toolset.add_retrieved_tool(crate::tools::python_exec::ExecutePythonTool);
     toolset.add_retrieved_tool(crate::tools::document::CreateDocumentTool);
+    toolset.add_retrieved_tool(crate::tools::document::GetDocumentTemplateTool);
     toolset.add_retrieved_tool(crate::tools::file_ops::WriteFileTool);
     toolset.add_retrieved_tool(crate::tools::file_ops::ReadFileTool);
     toolset.add_retrieved_tool(crate::tools::file_ops::ListDirTool);

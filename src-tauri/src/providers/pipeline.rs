@@ -618,6 +618,7 @@ pub fn web_result_summary(results: &str) -> String {
 pub struct SearchOutcome {
     pub sources: Vec<Source>,
     pub offline: bool,
+    pub denied: Option<String>,
 }
 
 pub fn is_offline_search_result(raw: &str) -> bool {
@@ -633,6 +634,18 @@ pub async fn search_sources(
     db: &Surreal<Db>,
     conversation_id: Option<&str>,
 ) -> SearchOutcome {
+    let user_id = crate::database::tool_calls::current_user_id();
+    let role = crate::database::tool_calls::current_user_role();
+    let allowed = crate::database::tool_calls::tool_access_allowed(
+        db, "web_search", user_id.as_ref(), &role,
+    ).await.unwrap_or(false);
+    if !allowed {
+        return SearchOutcome {
+            denied: Some("web_search is disabled or not permitted by administrator policy.".into()),
+            ..SearchOutcome::default()
+        };
+    }
+
     let mut collected: Vec<Source> = Vec::new();
     let mut offline = false;
     let mut seen_urls = std::collections::HashSet::new();
@@ -744,6 +757,7 @@ pub async fn search_sources(
     SearchOutcome {
         sources: collected,
         offline,
+        denied: None,
     }
 }
 
@@ -1167,6 +1181,19 @@ pub async fn run_pipeline(
     channel: &Channel<String>,
     voice: &mut Option<VoiceModule>,
 ) -> Result<String, String> {
+    let user_id = crate::database::tool_calls::current_user_id();
+    let role = crate::database::tool_calls::current_user_role();
+    let can_create = crate::database::tool_calls::tool_access_allowed(
+        db, "create_document", user_id.as_ref(), &role,
+    ).await.unwrap_or(false);
+    if !can_create {
+        return Ok(fail(
+            channel,
+            voice,
+            "Document generation is disabled or not permitted by administrator policy.".to_string(),
+        ).await);
+    }
+
     let prior: Option<String> = last_substantive_turn(turns).map(|t| t.to_string());
     let mut basis = basis;
     if basis == Basis::Conversation && prior.is_none() {
@@ -1268,6 +1295,9 @@ pub async fn run_pipeline(
             conversation_id,
         )
         .await;
+        if let Some(reason) = first.denied {
+            return Ok(fail(channel, voice, reason).await);
+        }
         let mut offline = first.offline;
         sources = first.sources;
         if sources.is_empty() && !offline {
@@ -1285,6 +1315,9 @@ pub async fn run_pipeline(
                 conversation_id,
             )
             .await;
+            if let Some(reason) = second.denied {
+                return Ok(fail(channel, voice, reason).await);
+            }
             offline |= second.offline;
             sources = second.sources;
         }

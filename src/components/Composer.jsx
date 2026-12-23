@@ -3,6 +3,11 @@ import { getThinkingStatus } from "../constants/models.js";
 import VoiceInput from "./VoiceInput.jsx";
 import { SendIcon, StopIcon } from "./icons.jsx";
 
+/*
+ * Composer dock — a floating card anchored to the bottom of the stage.
+ * Row 1 is the writing surface; row 2 holds the real controls: thinking
+ * toggle, voice, and the send/stop orb.
+ */
 export default function Composer({
   input,
   setInput,
@@ -49,67 +54,72 @@ export default function Composer({
 
   return (
     <div className="composer">
-      <div className="composer-inner">
-        <div className="input-row">
+      <div className="composer-dock">
+        <div className="dock-row">
           <textarea
             ref={inputRef}
-            placeholder="Message Atlas or ask an agentic task via voice..."
+            placeholder="Message Atlas, or hold a conversation by voice…"
             value={input}
             onChange={handleChange}
             onKeyDown={handleKey}
             rows={1}
+            aria-label="Message"
           />
-          <VoiceInput
-            onTranscription={handleVoiceTranscription}
-            disabled={isStreaming || !selectedModel}
-            addToast={addToast}
-          />
-          {isStreaming ? (
-            <button
-              type="button"
-              className="send-btn stop"
-              onClick={onStop}
-              title="Stop generating"
-              aria-label="Stop generating"
-            >
-              <StopIcon size={13} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={`send-btn ${canSend ? "active" : ""}`}
-              onClick={() => onSend()}
-              disabled={!canSend}
-              title="Send message"
-              aria-label="Send message"
-            >
-              <SendIcon size={14} />
-            </button>
-          )}
         </div>
-        <div className="input-meta">
-          <div
-            className={`thinking-toggle ${canToggleThinking ? "" : "disabled"}`}
-            onClick={() => canToggleThinking && onToggleThinking()}
-            title={
-              isMandatory
-                ? "Thinking is required for this model"
-                : thinkStatus === "unsupported"
-                  ? "Thinking is not supported by this model"
-                  : "Toggle thinking mode"
-            }
-          >
+        <div className="dock-bar">
+          <div className="dock-tools">
             <div
-              className={`toggle-switch ${thinking ? "on" : ""} ${
-                isMandatory ? "mandatory" : thinkStatus === "unsupported" ? "unsupported" : ""
-              }`}
+              className={`thinking-toggle ${canToggleThinking ? "" : "disabled"}`}
+              onClick={() => canToggleThinking && onToggleThinking()}
+              title={
+                isMandatory
+                  ? "Thinking is required for this model"
+                  : thinkStatus === "unsupported"
+                    ? "Thinking is not supported by this model"
+                    : "Toggle thinking mode"
+              }
             >
-              <div className="toggle-knob" />
+              <div
+                className={`toggle-switch ${thinking ? "on" : ""} ${
+                  isMandatory ? "mandatory" : thinkStatus === "unsupported" ? "unsupported" : ""
+                }`}
+              >
+                <div className="toggle-knob" />
+              </div>
+              <span className={`thinking-label ${thinking ? "on" : ""}`}>
+                Thinking
+                {isMandatory && <span className="thinking-badge mandatory">Required</span>}
+              </span>
             </div>
-            <span className={`thinking-label ${thinking ? "on" : ""}`}>
-              Thinking
-              {isMandatory && <span className="thinking-badge mandatory">Required</span>}
-            </span>
+          </div>
+          <div className="dock-actions">
+            <VoiceInput
+              onTranscription={handleVoiceTranscription}
+              disabled={isStreaming || !selectedModel}
+              addToast={addToast}
+            />
+            {isStreaming ? (
+              <button
+                type="button"
+                className="send-orb stop"
+                onClick={onStop}
+                title="Stop generating"
+                aria-label="Stop generating"
+              >
+                <StopIcon size={14} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`send-orb ${canSend ? "active" : ""}`}
+                onClick={() => onSend()}
+                disabled={!canSend}
+                title="Send message"
+                aria-label="Send message"
+              >
+                <SendIcon size={15} />
+              </button>
+            )}
           </div>
         </div>
       </div>

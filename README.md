@@ -1,8 +1,8 @@
 # Atlas
 
-Atlas is an **offline-first desktop AI assistant** built with [Tauri v2](https://tauri.app), a Rust backend and a React (Vite) frontend. It runs local small language models through [Ollama](https://ollama.com) by default and can also stream from a remote OpenRouter provider. Beyond chat, Atlas bundles long-term RAG memory, a research panel, deterministic rich-document generation (DOCX / PDF / PPTX), reminders, speech-to-text and text-to-speech, multi-user accounts with an admin console, and a safety-first tool-execution layer.
+Atlas is an **offline-first desktop AI assistant** built with [Tauri v2](https://tauri.app), a Rust backend and a React (Vite) frontend. It runs local small language models through [Ollama](https://ollama.com) by default and can also stream from a remote OpenRouter provider. Beyond chat, Atlas bundles long-term vector memory, a research panel, deterministic rich-document generation (DOCX / PDF / PPTX), reminders, speech-to-text and text-to-speech, multi-user accounts with an admin console, and a safety-first tool-execution layer.
 
-- Application version: **0.5.0**
+- Application version: **1.0**
 - License: **GNU GPL v2** (see [LICENSE](file:///home/seerblazej/Projects/atlas_overhaul_phased/LICENSE))
 
 ---
@@ -11,13 +11,14 @@ Atlas is an **offline-first desktop AI assistant** built with [Tauri v2](https:/
 
 - **Local-first chat** with streaming responses via Ollama, plus optional OpenRouter remote models.
 - **Deterministic routing + multi-agent pipeline** — explicit intents are routed in Rust; ambiguous or compound requests go through a plan-guided, bounded tool loop.
-- **RAG tool retrieval** — tools are indexed with embeddings (`nomic-embed-text`) and only the relevant subset is retrieved per query instead of loading the full catalog.
+- **Direct built-in tools** — standard Atlas capabilities are registered as normal agent tools; tool invocation does not depend on embeddings or semantic catalogue retrieval.
+- **External MCP connections** — administrators can connect Streamable HTTP or local stdio MCP servers. Two compact dispatcher tools discover relevant external tools on demand and execute them without loading every remote schema into each prompt.
 - **Long-term memory** — cross-chat facts stored in a SurrealDB-backed vector store (`rig` + `rig-surrealdb`).
 - **Rich document generation** — the model emits a strict, typed document contract; a fixed Python renderer produces validated **DOCX, PDF and PPTX** files (never model-written renderer code).
 - **Web research pipeline** with a dedicated right-hand sources panel.
 - **Voice** — offline speech-to-text (NVIDIA Parakeet via Sherpa-ONNX) and local text-to-speech (Sherpa-ONNX Pocket TTS).
 - **Reminders** with recurrence (`daily`, `weekly`, `monthly`, `yearly`, `every N minutes/hours/days/weeks/months`) and desktop notifications.
-- **Accounts & admin** — first-run administrator bootstrap, Argon2 password hashing, per-user chats/tools/reminders, suspension, and an admin console for users, tool permissions and audit logs.
+- **Accounts & admin** — first-run administrator bootstrap, Argon2 password hashing, per-user chats/tools/reminders, suspension, role-based tool defaults, per-user Allow/Deny overrides, MCP server management and audit logs. A global tool disable always takes precedence.
 - **Tooling & safety** — command execution with safeguards, a firewall manager tool, and persisted per-tool access policy.
 
 ---
@@ -34,7 +35,7 @@ React UI (Vite)  ⇄  Tauri IPC (Rust commands)
    • openrouter      • pipeline (multi-agent)   • users, chats, tools,
    • settings        • document / document_builder.py
                      • command_exec, python_exec
-                     • web, retrieval, memory
+                     • web, MCP dispatcher, memory
                      • firewall, safeguards
         │
    Voice (stt/tts, Sherpa-ONNX)   Reminders scheduler (in-process, 15s tick)
@@ -68,7 +69,7 @@ React UI (Vite)  ⇄  Tauri IPC (Rust commands)
 |---|---|---|
 | `tauri` | 2 | Desktop app framework |
 | `tauri-plugin-opener` / `tauri-plugin-notification` | 2 | Open links/files, desktop notifications |
-| `rig` / `rig-surrealdb` | 0.42.0 | LLM orchestration, tool calling, RAG |
+| `rig` / `rig-surrealdb` | 0.42.0 | LLM orchestration, direct tool calling, long-term memory vector store |
 | `surrealdb` (`kv-surrealkv`) | 3.2.4 | Embedded database + vector store |
 | `reqwest` | 0.13.4 (`json`, `stream`) | HTTP/streaming clients |
 | `tokio` / `tokio-util` / `futures*` | 1 / 0.7 / 0.3 | Async runtime & streams |
@@ -120,6 +121,40 @@ Install the following on your machine:
 
 ## Installation & setup
 
+There are two supported paths: a **one-line install** for people who just want the app, and a **scripted development setup** for people who want to run Atlas from source. The numbered steps further down describe what those scripts do, for manual/reference setup.
+
+### A. Install the app (end users)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SeerBlazeJ/Atlas/main/install.sh | sh
+```
+
+`install.sh` downloads the latest published package for your distribution — **`.deb`** (Debian/Ubuntu/Mint/Pop), **`.rpm`** (Fedora/RHEL/CentOS/openSUSE) or **`.AppImage`** (everything else) — installs it, then sets up the local Ollama models and (by default) the local speech models so the app is ready to use.
+
+```text
+--models "A B C"   Ollama models to pull (default: nomic-embed-text qwen3.5:4b)
+--no-ollama        Do not pull any Ollama models
+--no-voice         Do not download the local speech (STT/TTS) models
+--version TAG      Install a specific release tag (default: latest)
+```
+
+When run from a checkout (`sh install.sh`) it works the same way.
+
+### B. Development setup (from source)
+
+```bash
+git clone https://github.com/SeerBlazeJ/Atlas.git
+cd Atlas
+sh install-dev.sh
+```
+
+`install-dev.sh` clones or updates the repository, installs the Tauri system prerequisites, the npm and Python dependencies, and writes a starter `.env`. It then lets you choose:
+
+- **Ollama models** — the recommended set (`nomic-embed-text`, `qwen3.5:4b`) is offered as the default; you can also enter a custom list or skip pulling models.
+- **Speech models** — whether to download the local STT/TTS models (default yes).
+
+Pass `--run` to launch `npm run tauri dev` when setup finishes (equivalent to `ATLAS_RUN=1`).
+
 ### 1. Clone the repository
 
 ```bash
@@ -157,7 +192,7 @@ ATLAS_TTS_MODEL_DIR=/absolute/path/to/sherpa-onnx-pocket-tts-int8-2026-01-26
 ### 4. Pull the local models (Ollama)
 
 ```bash
-ollama pull nomic-embed-text          # required: RAG embeddings for memory/reminders
+ollama pull nomic-embed-text          # required only for semantic long-term memory
 ollama pull qwen3.5:4b                # recommended primary chat / tool-calling model
 # optional alternatives
 ollama pull llama3.2:3b
@@ -206,13 +241,21 @@ cd -
 npm run tauri dev
 ```
 
-Build a production bundle:
+Build distributable packages:
 
 ```bash
 npm run tauri build
 ```
 
-> `bundle.active` is currently `false` in [tauri.conf.json](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/tauri.conf.json); set it to `true` if you want installers produced by `tauri build`.
+Bundling is enabled (`bundle.active` is `true` in [tauri.conf.json](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/tauri.conf.json)) with the Linux targets `appimage`, `deb` and `rpm`, so a build produces, under `src-tauri/target/release/bundle/`:
+
+```text
+deb/Atlas_1.0.0_amd64.deb
+rpm/Atlas-1.0.0-1.x86_64.rpm
+appimage/Atlas_1.0.0_amd64.AppImage
+```
+
+(Exact filenames use your CPU architecture, e.g. `aarch64`.) The AppImage is a portable single-file build; `.deb` and `.rpm` are the native installers used by `install.sh`.
 
 Rust-only checks:
 
@@ -222,6 +265,27 @@ cargo check
 cargo test
 cargo fmt --check
 ```
+
+---
+
+## Built-in tools, permissions and external MCP
+
+Built-in Atlas tools are registered directly with the agent. Tool selection does not generate embeddings, search a vector index, or retrieve tool schemas from RAG. The SurrealDB `tools` table now stores only the administrator-facing registry, access policy and audit identity. Startup removes the obsolete tool/reminder embedding fields.
+
+External MCP tools use a separate lazy-discovery path so a connected server does not inject its complete tool catalogue into every prompt:
+
+1. Sign in with an administrator account and open **Admin → MCP servers**.
+2. Add either an HTTP / Streamable HTTP endpoint or a local stdio command. Supply optional HTTP headers or stdio environment variables as JSON.
+3. Select **Test & refresh tools**. Atlas lists the server's tools and caches their descriptions and input schemas.
+4. Open **Admin → Tool access** to enable/disable each discovered tool, set role defaults, and apply per-user **Allow**, **Deny**, or **Inherit** overrides.
+
+At runtime, the agent receives only two small MCP dispatcher tools. It searches the cached catalogue using bounded lexical matching, sees the relevant external schemas only when needed, and calls the selected server tool by its exact returned key. Atlas rechecks the remote tool's access policy and server status before invocation. Built-in tools remain ordinary direct tool calls.
+
+**Permission precedence:** a global tool disable or inactive MCP tool always denies access. Otherwise, an explicit per-user override replaces that user's role default; without an override, the role policy applies. Choosing **Inherit** removes the per-user override.
+
+**Security:** only connect MCP servers you trust. Stdio servers run as local processes with the same OS permissions as Atlas. HTTP headers and stdio environment values are stored in the local SurrealDB database as entered; this implementation does not encrypt those credentials at rest. Prefer environment-based secrets for stdio servers and protect the local Atlas data directory.
+
+Long-term memory remains a separate optional vector-memory feature. Its embedding model is not used to choose or execute built-in tools, perform reminder keyword searches, or discover external MCP tools.
 
 ---
 
@@ -246,6 +310,8 @@ cargo fmt --check
 ├── index.html                 # Vite entry
 ├── package.json               # Frontend manifest
 ├── vite.config.js             # Dev server on 127.0.0.1:1420
+├── install.sh                 # End-user installer (downloads the release package)
+├── install-dev.sh             # Development setup (clone + build + run)
 ├── src/                       # React frontend
 │   ├── App.jsx                # App shell + workspace
 │   ├── components/            # Chat, panels, auth, admin, voice UI
@@ -283,6 +349,8 @@ cargo fmt --check
 - **No TTS audio** — verify `ATLAS_TTS_MODEL_DIR` points to the exact folder layout and that an audio output device is available; text chat continues regardless.
 - **`ModuleNotFoundError` when generating documents** — install the Python deps (step 6) or set `ATLAS_AUTO_INSTALL_PYTHON_DEPS=1`.
 - **Ollama HTTP completion errors with large models** — lower `ATLAS_SLM_NUM_CTX` or use a smaller model tag.
+- **Semantic long-term memory unavailable** — built-in tools and reminder operations do not depend on embeddings. The optional `remember_information` and semantic memory recall features require the configured Ollama embedding model; tool selection and external MCP discovery use direct registration and bounded lexical matching.
+- **Chat titles remain generic** — install `qwen3.5:0.8b`; Atlas uses a short fallback title if the model is unavailable.
 - **OpenRouter models missing** — ensure `OPENROUTER_API_KEY` is set and non-empty.
 
 ---

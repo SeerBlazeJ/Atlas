@@ -72,7 +72,12 @@ function CodeBlock({ language, code }) {
     <div className="code-block">
       <div className="code-block-header">
         <span className="code-block-lang">{language || "code"}</span>
-        <button className="code-block-copy" onClick={copy} title="Copy code">
+        <button
+          className={`code-block-copy ${copied ? "copied" : ""}`}
+          onClick={copy}
+          title={copied ? "Copied" : "Copy code"}
+          aria-label={copied ? "Code copied" : "Copy code"}
+        >
           {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
         </button>
       </div>
@@ -110,6 +115,10 @@ function MarkedText({ text }) {
         components={{
           pre({ children }) {
             return <>{children}</>;
+          },
+          table({ node, children, ...props }) {
+            // Wide tables scroll inside a rounded card instead of stretching the column.
+            return <div className="table-scroll"><table {...props}>{children}</table></div>;
           },
           a({ href = "", children, ...props }) {
             const safe = /^https?:\/\//i.test(href);

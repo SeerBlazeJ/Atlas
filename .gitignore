@@ -75,3 +75,8 @@ sherpa-onnx-*/
 AtlasDB/
 sherpa-onnx-*/
 shell_tools/
+
+# Packaged installers / release artifacts (published via GitHub Releases, never committed)
+*.AppImage
+*.deb
+*.rpm

@@ -1,0 +1,377 @@
+/* ============================================================
+   Atlas v5 — motion & interaction layer.
+   Composes ONLY from the shared keyframes in tokens.css
+   (fade-in/out, fade-up/down, scale-in/out, slide-in, shimmer,
+   success-pop, spring-pop, spin, pulse-soft, stagger-in).
+   Durations: --t-press/--t-hover/--t-small/--t-dialog/--t-page.
+   Exits use --ease-exit (ease-in), entrances --ease/--ease-out,
+   controls pop with --ease-spring. GPU-only transform/opacity.
+   ============================================================ */
+
+/* ============ Workspace ↔ auth transitions ============ */
+
+/* The whole workspace/admin surface fades up on mount and eases away while
+   the session lock is up. One class, one compositable animation. */
+.workspace-enter { animation: fade-up var(--t-page) var(--ease) both; }
+.console.workspace-enter { animation-duration: var(--t-page); }
+
+.studio.leaving,
+.console.leaving {
+  transition: opacity var(--t-small) var(--ease-exit), transform var(--t-small) var(--ease-exit);
+  opacity: 0;
+  transform: scale(0.985);
+  pointer-events: none;
+}
+
+/* ============ Session lock (logout) ============ */
+.session-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  animation: fade-in var(--t-small) var(--ease-out) both;
+}
+.lock-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-6) var(--sp-7);
+  border-radius: var(--r-2xl);
+  background: var(--surface-grad);
+  background-image: var(--sheen-raised), var(--aurora);
+  border: 1px solid var(--border);
+  box-shadow: var(--edge), var(--shadow-3);
+  min-width: min(380px, calc(100vw - 48px));
+}
+.lock-logo {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: var(--r-lg);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--edge), var(--accent-glow);
+}
+.lock-copy { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.lock-copy strong { font-size: var(--fs-15); font-weight: 700; letter-spacing: -0.01em; }
+.lock-copy small { color: var(--text-3); font-size: var(--fs-12); }
+.lock-bar {
+  position: relative;
+  width: 180px;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: var(--active-bg);
+  overflow: hidden;
+}
+.lock-bar i {
+  will-change: transform;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  border-radius: var(--r-full);
+  background: linear-gradient(90deg, transparent, var(--accent) 45%, var(--accent) 55%, transparent);
+  animation: lock-slide 1.4s var(--ease) infinite;
+}
+@keyframes lock-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(300%); }
+}
+.lock-success {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: var(--accent-strong);
+  box-shadow: 0 4px 14px -4px #167d8d73;
+}
+
+/* ============ Dialog system (confirm + shared backdrop) ============ */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+  background: var(--overlay);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--t-small) var(--ease-exit), visibility 0s linear var(--t-small);
+}
+.dialog-backdrop.open {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.confirm-dialog {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-5);
+  border-radius: var(--r-2xl);
+  background-color: var(--glass-solid);
+  background-image: var(--sheen-raised);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--edge-strong), var(--shadow-3);
+  transform: scale(0.94) translateY(8px);
+  opacity: 0;
+  transition: transform var(--t-dialog) var(--ease), opacity var(--t-dialog) var(--ease);
+}
+.confirm-dialog.open { transform: scale(1) translateY(0); opacity: 1; }
+.confirm-dialog:focus { outline: none; }
+.confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-md);
+  margin-bottom: var(--sp-3);
+}
+.confirm-icon.danger { color: var(--danger); background: var(--danger-soft); }
+.confirm-icon.accent { color: var(--accent); background: var(--accent-soft); }
+.confirm-dialog h2 { font-size: var(--fs-17); font-weight: 750; letter-spacing: -0.01em; }
+.confirm-dialog p { margin-top: var(--sp-2); color: var(--text-2); font-size: var(--fs-13); line-height: 1.55; }
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+}
+.confirm-cancel,
+.confirm-accept {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+  padding: 9px 18px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  transition: var(--tr-t), transform var(--t-press) var(--ease-spring);
+}
+.confirm-cancel { color: var(--text-2); border: 1px solid var(--border-strong); background: var(--hover); }
+.confirm-cancel:hover:not(:disabled) { color: var(--text); background: var(--active-bg); }
+.confirm-accept { color: var(--on-accent); background: linear-gradient(160deg, var(--accent-strong) 0%, var(--accent-deep) 100%); }
+.confirm-accept:hover:not(:disabled) { transform: translateY(-1px); }
+.confirm-accept.danger { background: color-mix(in srgb, var(--danger) 82%, #6e0e12); }
+.confirm-accept:disabled,
+.confirm-cancel:disabled { opacity: 0.6; cursor: default; }
+.confirm-cancel:active:not(:disabled), .confirm-accept:active:not(:disabled) { transform: scale(0.97); }
+
+/* ============ Auth screen motion ============ */
+
+/* Choreography: logo scale-in → hero body fade-up → points stagger (all use
+   the shared keyframes; delays come from --i and are capped). */
+.auth-hero-brand { animation: scale-in var(--t-dialog) var(--ease) both; }
+.auth-hero-body { animation: fade-up var(--t-page) var(--ease) 80ms both; }
+.auth-hero-foot { animation: fade-in var(--t-page) var(--ease) 240ms both; }
+.auth-hero-points li {
+  animation: fade-up var(--t-page) var(--ease) both;
+  animation-delay: calc(160ms + min(var(--i, 0), 5) * var(--stagger));
+}
+
+/* Card + field stagger */
+.auth-card { animation: fade-up var(--t-page) var(--ease) both; }
+.auth-card.card-out { transition: opacity var(--t-small) var(--ease-exit), transform var(--t-small) var(--ease-exit); opacity: 0; transform: scale(0.97); }
+.auth-card form .auth-field {
+  animation: fade-up var(--t-page) var(--ease) both;
+  animation-delay: calc(60ms + min(var(--i, 0), 4) * var(--stagger));
+}
+
+/* Focused inputs: border + background + glow breathe in together. */
+.auth-field input {
+  transition: border-color var(--t-hover) var(--ease), box-shadow var(--t-hover) var(--ease),
+    background-color var(--t-hover) var(--ease);
+}
+.auth-field input:hover:not(:focus) { border-color: var(--accent-border); }
+
+/* Password visibility toggle sits inside the field. */
+.auth-password-wrap { position: relative; display: block; }
+.auth-password-wrap input { padding-right: 44px; }
+.auth-eye {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  transition: var(--tr-t), transform var(--t-press) var(--ease-spring);
+}
+.auth-eye:hover { color: var(--text); background: var(--hover); }
+.auth-eye:active { transform: translateY(-50%) scale(0.94); }
+.auth-eye:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Strength meter: bars slide up + fill with a smooth width/height pop. */
+.auth-meter { animation: fade-in var(--t-small) var(--ease-out) both; }
+.auth-meter i {
+  height: 3px;
+  transition: background-color var(--t-hover) var(--ease), height var(--t-hover) var(--ease-spring);
+}
+.auth-meter.level-3 i { height: 4px; }
+
+/* Submit: label stays put while the spinner joins it (no width jumps). */
+.auth-submit {
+  justify-content: center;
+  transition: var(--tr-t), transform var(--t-press) var(--ease-spring);
+}
+.auth-submit:active:not(:disabled) { transform: scale(0.98); }
+.auth-submit:disabled { opacity: 0.75; cursor: default; }
+.auth-success { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 650; }
+
+/* Mode switch (login ↔ signup): the form replays its fade-up via key={mode}. */
+.auth-switch { transition: opacity var(--t-hover) var(--ease); }
+
+/* ============ Buttons & controls micro-interactions ============ */
+
+/* Global: every icon-ish button gets the same tactile press. Scoped to the
+   classes that don't already define their own active state. */
+.rail-btn:active, .rail-brand:active, .rail-avatar:active,
+.header-icon-btn:active, .history-action:active, .msg-action:active,
+.file-btn:active, .voice-btn:active, .column-new:active, .recent-chip:active,
+.hero-card:active, .chip:active, .settings-nav-item:active, .console-nav-item:active,
+.history-item:active, .command-item:active, .activity-row:active {
+  transform: scale(0.97);
+}
+
+/* Copy → check transitions color into success; the icon pops (anim-success). */
+.msg-action { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+.msg-action.copied { color: var(--success); background: var(--success-soft); }
+.file-btn { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+.file-btn.copied { color: var(--success); border-color: color-mix(in srgb, var(--success) 35%, transparent); background: var(--success-soft); }
+
+/* Send orb: press springs back; stop state breathes (kept from v4). */
+.send-orb { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+.send-orb:active:not(:disabled) { transform: scale(0.94); }
+.send-orb:disabled { opacity: 0.45; cursor: default; }
+
+/* Toggle knobs: spring travel, checked color cross-fades. */
+.toggle-knob,
+.preference-toggle i::after,
+.tool-switch i::after {
+  transition: transform var(--t-hover) var(--ease-spring), background-color var(--t-hover) var(--ease);
+}
+.preference-toggle i, .tool-switch i {
+  transition: background-color var(--t-hover) var(--ease), border-color var(--t-hover) var(--ease);
+}
+.toggle-switch { transition: background-color var(--t-hover) var(--ease), border-color var(--t-hover) var(--ease); }
+.toggle-switch .toggle-knob { transition: transform var(--t-hover) var(--ease-spring); }
+
+/* Sliders: quiet focus affordance, no filter repaints. */
+.setting-control input[type="range"] { transition: opacity var(--t-hover) var(--ease); }
+.setting-control input[type="range"]:hover,
+.setting-control input[type="range"]:focus-visible { opacity: 0.92; }
+
+/* Search clear button pop. */
+.search-clear { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+.search-clear:active { transform: scale(0.9); }
+
+/* ============ Navigation motion ============ */
+
+/* Rail: tooltips ride the shared timing; press springs back. */
+.rail-btn, .rail-brand, .rail-avatar { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+
+/* History rows: actions fade+slide in, not teleport (opacity transition kept). */
+.history-item-actions {
+  transition: opacity var(--t-hover) var(--ease), transform var(--t-hover) var(--ease);
+  transform: translateX(4px);
+}
+.history-item:hover .history-item-actions,
+.history-item:focus-within .history-item-actions { transform: translateX(0); }
+
+/* Sidebar width/overlay transitions (single-shot layout anim, acceptable). */
+.chat-column { transition: transform var(--t-page) var(--ease), opacity var(--t-page) var(--ease); }
+
+/* ============ Chat surface motion ============ */
+
+/* Streaming "Generating" chip: teal, breathing — never reads as an error.
+   (Dot shape/animation live in studio.css; only the color is corrected here.) */
+.live-dot { background: var(--accent); }
+.turn-live { color: var(--text-2); }
+
+/* Message actions fade in with the row, not after it. */
+.msg-actions { transition: opacity var(--t-hover) var(--ease); }
+
+/* ============ Settings & dialogs ============ */
+
+/* Section swap: the body re-mounts per section (key={section}) and fades up. */
+.settings-content-body { animation: fade-up var(--t-page) var(--ease) both; }
+
+/* Nav selection: background slides in, icon settles, left rail indicator pops. */
+.settings-nav-item { position: relative; transition: var(--tr-t); }
+.settings-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  animation: scale-in var(--t-dialog) var(--ease-spring) both;
+  transform-origin: center;
+}
+
+/* Theme cards: selection check pops in. */
+.theme-check { animation: success-pop var(--t-dialog) var(--ease-spring) both; }
+
+/* ============ Command palette ============ */
+.command-item {
+  transition: background-color var(--t-hover) var(--ease), color var(--t-hover) var(--ease);
+}
+.command-item[data-active="true"] { background: var(--accent-soft); }
+.command-item[data-active="true"] .command-item-label { color: var(--text); }
+.command-item:hover { background: var(--hover); }
+.command-item[data-active="true"]:hover { background: var(--accent-soft); }
+
+/* ============ Toasts ============ */
+.toast { transition: transform var(--t-hover) var(--ease); }
+.toast:hover { transform: translateY(-1px); }
+.toast-icon { display: inline-flex; flex-shrink: 0; }
+.toast-warning { border-color: color-mix(in srgb, var(--warning) 32%, transparent); }
+.toast-warning svg { color: var(--warning); }
+
+/* ============ Admin ============ */
+
+/* Section entrance per tab switch + staggered rows/cards via --i. */
+.admin-section { animation: fade-up var(--t-page) var(--ease) both; }
+.admin-table tbody tr { animation: stagger-in var(--dur-4) var(--ease) both; animation-delay: calc(min(var(--i, 0), 12) * var(--stagger)); }
+.tool-card { animation: stagger-in var(--dur-4) var(--ease) both; animation-delay: calc(min(var(--i, 0), 12) * var(--stagger)); }
+.log-row { animation: stagger-in var(--dur-4) var(--ease) both; animation-delay: calc(min(var(--i, 0), 12) * var(--stagger)); }
+.log-stats .log-stat { animation-delay: calc(var(--i, 0) * var(--stagger)); }
+
+/* Console refresh spin + nav settle. */
+.console-nav-item { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+.console-refresh { transition: var(--tr-t), transform var(--t-press) var(--ease-spring); }
+.console-refresh:active { transform: scale(0.94); }
+
+/* ============ Paint isolation (lowest-CPU budget) ============
+   contain: layout style keeps each row's layout/paint work local so
+   streaming into one message never re-lays-out the whole list.
+   content-visibility skips offscreen rows entirely (WebKit 2.38+;
+   ignored harmlessly elsewhere). */
+.turn { contain: layout paint style; }
+.history-item { contain: layout style; }
+.admin-table tbody tr { contain: layout style; }
+.tool-card, .log-row, .reminder-card { contain: layout style; }
+/* ============ Reduced-motion double-check ============
+   tokens.css already collapses every animation/transition; these overrides
+   only stop the looping indicators from holding the compositor. */
+@media (prefers-reduced-motion: reduce) {
+  .lock-bar i, .typing-dots span, .live-dot,
+  .activity-dot.pulse, .send-orb.stop, .thinking-pulse.live { animation: none; }
+  .stagger-item, .workspace-enter, .admin-section { animation-duration: 0.01ms; animation-delay: 0ms; }
+}

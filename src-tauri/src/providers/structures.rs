@@ -128,6 +128,7 @@ pub struct Conversation {
 pub struct Summary {
     pub id: String,
     pub title: String,
+    pub updated: DateTime<Utc>,
 }
 
 impl ToString for ChatMessage {

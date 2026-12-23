@@ -1,11 +1,10 @@
-use crate::database::document_memory::{recall_memories, save_memory_snippet, AtlasVectorStore};
+use chrono::{DateTime, Utc};
 use crate::database::users_db::{self, Reminder, ReminderInput};
 use crate::tools::remember::StringError;
-use chrono::{DateTime, Utc};
 use rig::tool::{Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::Value;
-use surrealdb::{engine::local::Db, types::RecordId, types::ToSql, Surreal};
+use surrealdb::{engine::local::Db, types::RecordId, Surreal};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,21 +27,9 @@ pub struct ManageReminderArgs {
 pub struct ManageRemindersTool {
     pub db: Surreal<Db>,
     pub user_id: RecordId,
-    pub vector_store: Option<AtlasVectorStore>,
 }
 
 impl ManageRemindersTool {
-    fn scope(&self) -> String { format!("user:{}", self.user_id.to_sql()) }
-
-    async fn index_reminder(&self, reminder: &Reminder) {
-        if let Some(store) = self.vector_store.as_ref() {
-            let content = reminder_memory(reminder);
-            let scope = self.scope();
-            if let Err(error) = save_memory_snippet(store, "reminder", &content, Some(&scope)).await {
-                eprintln!("[atlas] reminder RAG indexing failed: {error}");
-            }
-        }
-    }
 
     pub async fn run(&self, args: ManageReminderArgs) -> Result<String, StringError> {
         let action = args.action.trim().to_ascii_lowercase();
@@ -55,7 +42,6 @@ impl ManageRemindersTool {
                     trigger_time: time, recurrence_rule: args.recurrence_rule };
                 let row = users_db::create_reminder(&self.db, &self.user_id, input).await
                     .map_err(|e| StringError(e.to_string()))?;
-                self.index_reminder(&row).await;
                 serde_json::to_string(&row).map_err(|e| StringError(e.to_string()))
             }
             "list" => {
@@ -68,26 +54,16 @@ impl ManageRemindersTool {
                 if query.is_empty() { return Err(StringError("Provide a search query.".into())); }
                 let all = users_db::list_reminders(&self.db, &self.user_id).await
                     .map_err(|e| StringError(e.to_string()))?;
-                let scope = self.scope();
-                let rag = if let Some(store) = self.vector_store.as_ref() {
-                    recall_memories(store, query, 12, Some(&scope)).await
-                } else { Vec::new() };
                 let words: Vec<String> = query.split_whitespace().map(|w| w.to_ascii_lowercase())
-                    .filter(|w| w.len() > 2).collect();
-                let relevant: Vec<Reminder> = all.into_iter().filter(|reminder| {
+                    .filter(|w| w.len() > 1).collect();
+                let mut scored: Vec<(usize, Reminder)> = all.into_iter().filter_map(|reminder| {
                     let body = format!("{} {}", reminder.title, reminder.description.as_deref().unwrap_or("")).to_ascii_lowercase();
-                    words.iter().any(|word| body.contains(word))
-                        || rag.iter().any(|entry| entry.to_ascii_lowercase().contains(&reminder.title.to_ascii_lowercase()))
-                }).take(20).collect();
-                let active_titles: Vec<String> = relevant.iter().map(|r| r.title.to_ascii_lowercase()).collect();
-                let active_rag: Vec<String> = rag.into_iter().filter(|entry| {
-                    let lower = entry.to_ascii_lowercase();
-                    active_titles.iter().any(|title| lower.contains(title))
+                    let score = words.iter().filter(|word| body.contains(word.as_str())).count();
+                    (score > 0 || body.contains(&query.to_ascii_lowercase())).then_some((score, reminder))
                 }).collect();
-                let rag_context = if active_rag.is_empty() { String::new() } else {
-                    format!("\nRAG context (historical index only; current reminder fields above are authoritative):\n{}", active_rag.join("\n"))
-                };
-                Ok(format!("{}{}", serialize_reminders(&relevant)?, rag_context))
+                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                let relevant: Vec<Reminder> = scored.into_iter().take(20).map(|(_, reminder)| reminder).collect();
+                serialize_reminders(&relevant)
             }
             "update" => {
                 let id = args.id.as_deref().ok_or_else(|| StringError("Provide the reminder id to update. Search or list first if needed.".into()))?;
@@ -106,7 +82,6 @@ impl ManageRemindersTool {
                 let updated = users_db::find_reminder(&self.db, &self.user_id, id).await
                     .map_err(|e| StringError(e.to_string()))?
                     .ok_or_else(|| StringError("Reminder update was not visible after saving.".into()))?;
-                self.index_reminder(&updated).await;
                 Ok(format!("Updated reminder: {}", serde_json::to_string(&updated).unwrap_or_default()))
             }
             "delete" => {
@@ -129,12 +104,6 @@ fn parse_trigger(value: Option<&str>) -> Result<DateTime<Utc>, StringError> {
         .map_err(|_| StringError("trigger_time must be an RFC3339 timestamp, for example 2026-11-27T09:00:00+05:30.".into()))
 }
 
-fn reminder_memory(reminder: &Reminder) -> String {
-    format!("Reminder: {}. Description: {}. Trigger time: {}. Recurrence: {}. Status: {}.",
-        reminder.title, reminder.description.as_deref().unwrap_or(""), reminder.trigger_time,
-        reminder.recurrence_rule.as_deref().unwrap_or("none"), reminder.status)
-}
-
 fn serialize_reminders(rows: &[Reminder]) -> Result<String, StringError> {
     serde_json::to_string_pretty(rows).map_err(|e| StringError(e.to_string()))
 }
@@ -150,7 +119,7 @@ impl Tool for ManageRemindersTool {
     }
 
     fn description(&self) -> String {
-        "Manage the signed-in user's personal reminders. Use action create to add a reminder, list to see all, search to retrieve semantically relevant reminders using the user's RAG memory index, update to modify a reminder (search/list first to obtain its id), and delete to remove one. Always use an RFC3339/ISO-8601 timestamp with timezone for trigger_time; recurrence supports daily, weekly, monthly, yearly, or every N minutes/hours/days/weeks/months. This tool only accesses the current user's reminders.".to_string()
+        "Manage the signed-in user's personal reminders. Use action create to add a reminder, list to see all, search to find reminders by matching words in their title and description, update to modify a reminder (search/list first to obtain its id), and delete to remove one. Always use an RFC3339/ISO-8601 timestamp with timezone for trigger_time; recurrence supports daily, weekly, monthly, yearly, or every N minutes/hours/days/weeks/months. This tool only accesses the current user's reminders.".to_string()
     }
 
     fn parameters(&self) -> Value {
@@ -159,7 +128,7 @@ impl Tool for ManageRemindersTool {
             "properties": {
                 "action": {"type":"string", "enum":["create","list","search","update","delete"]},
                 "id": {"type":"string", "description":"Reminder record id returned by list/search; required for update/delete."},
-                "query": {"type":"string", "description":"Semantic or keyword query used with action search."},
+                "query": {"type":"string", "description":"Keyword query matched against reminder titles and descriptions."},
                 "title": {"type":"string", "description":"Reminder title; required for create, optional for update."},
                 "description": {"type":"string", "description":"Optional detail shown in the notification."},
                 "trigger_time": {"type":"string", "description":"RFC3339/ISO-8601 datetime with timezone, such as 2026-11-27T09:00:00+05:30."},

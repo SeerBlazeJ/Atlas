@@ -1,8 +1,9 @@
-use crate::database::document_memory::{save_memory_snippet, AtlasVectorStore};
+use crate::database::document_memory::{build_vector_store, save_memory_snippet};
 use rig::tool::{Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::Value;
 use std::fmt;
+use surrealdb::{engine::local::Db, Surreal};
 
 #[derive(Deserialize)]
 pub struct RememberArgs {
@@ -21,29 +22,30 @@ impl fmt::Display for StringError {
 impl std::error::Error for StringError {}
 
 pub struct RememberTool {
-    pub vector_store: AtlasVectorStore,
-    pub conversation_id: Option<String>,
+    pub db: Surreal<Db>,
 }
 
 impl RememberTool {
     /// Direct entry point used by the deterministic direct-call path: runs the tool without an
     /// agent loop or `ToolContext`. `Tool::call` delegates here, so behaviour is identical.
     pub async fn run(&self, args: RememberArgs) -> Result<String, StringError> {
-        let store = &self.vector_store;
-        let category = args
-            .category
-            .unwrap_or_else(|| "explicit_user_fact".to_string());
+        let category = args.category.unwrap_or_else(|| "explicit_user_fact".to_string());
+        if args.fact.trim().is_empty() {
+            return Err(StringError("I can't save an empty memory. Please provide the information to remember.".into()));
+        }
 
-        // Explicit "remember" requests are user-level long-term memory. They must survive
-        // chat switches, so do not scope them to the current conversation.
-        save_memory_snippet(
-            &store,
-            &category,
-            &args.fact,
-            None,
+        // Do not make tool registration depend on Ollama's embedding service being online.
+        // Resolve the existing SurrealDB + Ollama vector store only when the tool is called,
+        // and bound the write so a stalled embedding request cannot hang the agent turn.
+        let store = build_vector_store(&self.db)
+            .map_err(|e| StringError(format!("Memory storage is unavailable: {e}. Check that Ollama is running and nomic-embed-text is installed.")))?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            save_memory_snippet(&store, &category, args.fact.trim(), None),
         )
         .await
-        .map_err(|e| StringError(e.to_string()))?;
+        .map_err(|_| StringError("Memory save timed out while generating embeddings. Check Ollama and try again.".into()))?
+        .map_err(|e| StringError(format!("Memory could not be saved: {e}")))?;
 
         Ok(format!(
             "Successfully saved to long-term memory: '{}'",

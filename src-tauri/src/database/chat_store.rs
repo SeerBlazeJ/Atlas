@@ -83,7 +83,7 @@ pub async fn rename_chat_memory(db: &Surreal<Db>, id: &str, title: &str, user_id
 pub async fn list_chats(db: &Surreal<Db>, user_id: &RecordId) -> Result<Vec<Summary>, Error> {
     let mut res = db
         .query(
-            "SELECT id, title FROM chats WHERE user_id = $user_id ORDER BY updated DESC",
+            "SELECT id, title, updated FROM chats WHERE user_id = $user_id ORDER BY updated DESC",
         )
         .bind(("user_id", user_id.clone()))
         .await?;

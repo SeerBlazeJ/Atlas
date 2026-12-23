@@ -8,6 +8,7 @@ import {
   TrashIcon,
   CheckIcon,
   XIcon,
+  SettingsIcon,
 } from "./icons.jsx";
 
 /*
@@ -15,7 +16,7 @@ import {
  * two-step inline confirm (trash -> check/x) instead of a modal, and Rename swaps the title
  * for an inline input (Enter commits, Escape cancels).
  */
-function HistoryRow({ chat, active, actionsDisabled, onOpen, onRename, onDelete }) {
+function HistoryRow({ chat, active, actionsDisabled, index, onOpen, onRename, onDelete }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(chat.title);
   const [confirming, setConfirming] = useState(false);
@@ -62,7 +63,8 @@ function HistoryRow({ chat, active, actionsDisabled, onOpen, onRename, onDelete 
 
   return (
     <div
-      className={`history-item ${active ? "active" : ""}`}
+      className={`history-item stagger-item ${active ? "active" : ""}`}
+      style={{ "--i": index }}
       role="button"
       tabIndex={0}
       onClick={() => onOpen(chat.id)}
@@ -151,70 +153,116 @@ export default function Sidebar({
     c.title.toLowerCase().includes(search.toLowerCase())
   );
 
-  const grouped = {};
+  const grouped = {
+    Today: [],
+    Yesterday: [],
+    Earlier: [],
+  };
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterday = today - 86400000;
+
   filtered.forEach((c) => {
-    const g = "All chats";
-    (grouped[g] ||= []).push(c);
+    const date = c.updated_at ? new Date(c.updated_at).getTime() : 0;
+    if (date >= today) {
+      grouped.Today.push(c);
+    } else if (date >= yesterday) {
+      grouped.Yesterday.push(c);
+    } else {
+      grouped.Earlier.push(c);
+    }
   });
 
   // The chat currently generating can neither be renamed (the turn-end save would
   // overwrite the title) nor deleted (the backend still writes to it).
   const actionsDisabled = (id) => isStreaming && id === activeChatId;
 
+  let itemIndex = 0;
+
   return (
     <>
-      {open && <div className="sidebar-overlay" onClick={onClose} />}
+      {/* Kept mounted so the fade-out transition can play; visibility handles a11y. */}
+      <div
+        className={`sidebar-overlay ${open ? "show" : ""}`}
+        onClick={onClose}
+        aria-hidden={!open}
+      />
       <aside className={`sidebar ${open ? "open" : ""}`}>
         <div className="sidebar-header">
-          <LogoIcon size={18} />
+          <LogoIcon size={24} sw={2.5} />
           Atlas
         </div>
         <button
           className="new-chat-btn"
           onClick={() => { onNewChat(); onClose(); }}
         >
-          <PlusIcon size={14} />
-          New chat
+          <PlusIcon size={18} sw={2.5} />
+          New Conversation
         </button>
         <div className="search-box">
-          <SearchIcon size={13} />
+          <SearchIcon size={14} />
           <input
             type="text"
-            placeholder="Search chats"
+            placeholder="Search conversations..."
+            aria-label="Search chats"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
         <div className="history">
           {Object.entries(grouped).map(([label, items]) => (
-            <div key={label}>
-              <div className="history-group-label">{label}</div>
-              {items.map((c) => (
-                <HistoryRow
-                  key={c.id}
-                  chat={c}
-                  active={c.id === activeChatId}
-                  actionsDisabled={actionsDisabled(c.id)}
-                  onOpen={(id) => { onOpenChat(id); onClose(); }}
-                  onRename={onRenameChat}
-                  onDelete={onDeleteChat}
-                />
-              ))}
-            </div>
+            items.length > 0 && (
+              <div key={label}>
+                <div className="history-group-label">{label}</div>
+                {items.map((c) => (
+                  <HistoryRow
+                    key={c.id}
+                    chat={c}
+                    active={c.id === activeChatId}
+                    actionsDisabled={actionsDisabled(c.id)}
+                    index={itemIndex++}
+                    onOpen={(id) => { onOpenChat(id); onClose(); }}
+                    onRename={onRenameChat}
+                    onDelete={onDeleteChat}
+                  />
+                ))}
+              </div>
+            )
           ))}
           {filtered.length === 0 && chatList.length > 0 && (
-            <div className="history-empty">No chats found</div>
+            <div className="history-empty">No results for "{search}"</div>
           )}
           {chatList.length === 0 && (
             <div className="history-empty">
-              <MessageIcon size={30} sw={1.5} />
-              No conversations yet
+              <MessageIcon size={32} sw={1.5} />
+              <p>Your conversations will appear here</p>
             </div>
           )}
         </div>
         <div className="sidebar-footer">
-          <button className="sidebar-reminders" onClick={onOpenReminders}><span className="sidebar-reminder-dot" /> Reminders & memory</button>
-          <div className="sidebar-account"><div className="sidebar-user-avatar">{(username || "A").slice(0,1).toUpperCase()}</div><div className="sidebar-user-meta"><strong>{username || "Atlas user"}</strong><small>Local account</small></div><button type="button" className="sidebar-settings-btn" onClick={onOpenSettings} title="Settings" aria-label="Settings">⚙</button></div>
+          <button className="sidebar-reminders" onClick={onOpenReminders}>
+            <span className="sidebar-reminder-dot" />
+            Reminders & Memory
+          </button>
+          <div className="sidebar-account">
+            <div className="sidebar-user-avatar">
+              {(username || "A").slice(0, 1).toUpperCase()}
+            </div>
+            <div className="sidebar-user-meta">
+              <strong>{username || "Atlas User"}</strong>
+              <small>Local Account</small>
+            </div>
+            <button
+              type="button"
+              className="sidebar-settings-btn"
+              onClick={onOpenSettings}
+              title="Settings"
+              aria-label="Settings"
+            >
+              <SettingsIcon size={18} />
+            </button>
+          </div>
         </div>
       </aside>
     </>

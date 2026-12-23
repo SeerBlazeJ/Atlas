@@ -3,8 +3,9 @@ import "./App.css";
 import useChat from "./hooks/useChat.js";
 import useToast from "./hooks/useToast.js";
 import Toast from "./components/Toast.jsx";
-import Sidebar from "./components/Sidebar.jsx";
-import TopBar from "./components/TopBar.jsx";
+import IconRail from "./components/IconRail.jsx";
+import ChatColumn from "./components/ChatColumn.jsx";
+import StageHeader from "./components/StageHeader.jsx";
 import MessageList from "./components/MessageList.jsx";
 import Composer from "./components/Composer.jsx";
 import SettingsPanel from "./components/SettingsPanel.jsx";
@@ -12,6 +13,7 @@ import ResearchPanel from "./components/ResearchPanel.jsx";
 import AuthScreen from "./components/AuthScreen.jsx";
 import AdminDashboard from "./components/AdminDashboard.jsx";
 import RemindersPanel from "./components/RemindersPanel.jsx";
+import CommandPalette from "./components/CommandPalette.jsx";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
@@ -19,9 +21,11 @@ import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notif
 function Workspace({ session, onLogout }) {
   const { toasts, addToast, removeToast } = useToast();
   const [input, setInput] = useState("");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [columnOpen, setColumnOpen] = useState(() => window.innerWidth > 920);
+  const [researchOpen, setResearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [remindersOpen, setRemindersOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [uiPreferences, setUiPreferences] = useState({ theme: "dark", send_on_enter: true, auto_send_voice: false, speak_responses: true });
   const drafts = useRef({});
   const prevChatId = useRef(null);
@@ -71,8 +75,37 @@ function Workspace({ session, onLogout }) {
   }, [runtimeSettings, uiPreferences, session.token, preferencesLoaded]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = uiPreferences.theme || "dark";
+    // Cross-fade paints on theme change: brief .theme-transition class, then revert.
+    const root = document.documentElement;
+    if ((root.dataset.theme || "") !== (uiPreferences.theme || "dark")) {
+      root.classList.add("theme-transition");
+      const t = setTimeout(() => root.classList.remove("theme-transition"), 350);
+      root.dataset.theme = uiPreferences.theme || "dark";
+      return () => clearTimeout(t);
+    }
+    root.dataset.theme = uiPreferences.theme || "dark";
   }, [uiPreferences.theme]);
+
+  // Idle animations (dots, caret, pulses) pause while the window is hidden.
+  useEffect(() => {
+    const onVisibility = () => {
+      document.documentElement.dataset.windowHidden = document.hidden ? "true" : "false";
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  // Ctrl/Cmd+K opens the quick-search command palette from anywhere.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Request native notification permission once per authenticated app session. The Rust
   // scheduler emits the same event for an in-app fallback when OS notifications are denied.
@@ -132,36 +165,62 @@ function Workspace({ session, onLogout }) {
     }
   };
 
+  const isPendingChat = activeChatId && activeChatId.startsWith("pending_");
+  const activeChat = chatList.find((c) => c.id === activeChatId);
+  const stageTitle = isPendingChat ? "New conversation" : (activeChat?.title || "New conversation");
+  const researchQueries = chatActivity?.chatId === activeChatId ? chatActivity.research_queries : [];
+
+  const openChatAndClose = (id) => {
+    openChat(id);
+    // On narrow windows the history column is an overlay: close it after choosing.
+    if (window.innerWidth <= 920) setColumnOpen(false);
+  };
+
   return (
-    <div className="app">
+    <div className="studio">
       <div className="toast-container">
         {toasts.map((t) => (
           <Toast key={t.id} message={t.message} type={t.type} onClose={() => removeToast(t.id)} />
         ))}
       </div>
 
-      <Sidebar
+      <IconRail
+        username={session.account.username}
+        onNewChat={startNewChat}
+        onOpenSearch={() => setPaletteOpen(true)}
+        onOpenReminders={() => setRemindersOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <ChatColumn
         chatList={chatList}
         activeChatId={activeChatId}
-        onOpenChat={openChat}
+        onOpenChat={openChatAndClose}
         onNewChat={startNewChat}
         onRenameChat={renameChat}
         onDeleteChat={deleteChat}
+        isStreaming={isStreaming}
+        open={columnOpen}
+        onClose={() => { if (window.innerWidth <= 920) setColumnOpen(false); }}
         username={session.account.username}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenReminders={() => setRemindersOpen(true)}
-        isStreaming={isStreaming}
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
       />
 
-      <main className="main">
-        <TopBar
+      <main className="stage">
+        <StageHeader
+          title={stageTitle}
+          chatUpdated={activeChat?.updated}
+          isStreaming={isStreaming}
+          columnOpen={columnOpen}
+          onToggleColumn={() => setColumnOpen((current) => !current)}
+          onOpenSearch={() => setPaletteOpen(true)}
+          researchCount={researchQueries.length}
+          researchOpen={researchOpen}
+          onToggleResearch={() => setResearchOpen((current) => !current)}
           selectedModel={selectedModel}
           models={models}
           onSelectModel={setSelectedModel}
-          onToggleSidebar={() => setSidebarOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
         />
 
         <MessageList
@@ -170,6 +229,10 @@ function Workspace({ session, onLogout }) {
           isStreaming={isStreaming}
           loadingChat={loadingChat}
           endRef={endRef}
+          onSuggestion={handleSend}
+          username={session.account.username}
+          chatList={chatList}
+          onOpenChat={openChatAndClose}
         />
 
         <Composer
@@ -187,11 +250,22 @@ function Workspace({ session, onLogout }) {
           autoSendVoice={uiPreferences.auto_send_voice}
         />
       </main>
-      <ResearchPanel
-        chatId={activeChatId && !activeChatId.startsWith("pending_") ? activeChatId : null}
-        researchQueries={chatActivity?.chatId === activeChatId ? chatActivity.research_queries : []}
+
+      {researchOpen && (
+        <ResearchPanel
+          chatId={activeChatId && !isPendingChat ? activeChatId : null}
+          researchQueries={researchQueries}
+          onClose={() => setResearchOpen(false)}
+        />
+      )}
+
+      {/* Stays mounted through its exit animation via useDelayedUnmount inside the panel. */}
+      <RemindersPanel
+        open={remindersOpen}
+        sessionToken={session.token}
+        onClose={() => setRemindersOpen(false)}
+        addToast={addToast}
       />
-      {remindersOpen && <RemindersPanel sessionToken={session.token} onClose={() => setRemindersOpen(false)} addToast={addToast} />}
       <SettingsPanel
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -204,6 +278,19 @@ function Workspace({ session, onLogout }) {
         onPreferencesChange={(key, value) => setUiPreferences((current) => ({ ...current, [key]: value }))}
         onLogout={onLogout}
         onOpenReminders={() => { setSettingsOpen(false); setRemindersOpen(true); }}
+      />
+      {/* Ctrl/Cmd+K quick search: chats + actions. */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        chats={chatList}
+        activeChatId={activeChatId}
+        onOpenChat={openChat}
+        onNewChat={startNewChat}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenReminders={() => setRemindersOpen(true)}
+        onToggleTheme={() => setUiPreferences((current) => ({ ...current, theme: current.theme === "dark" ? "light" : "dark" }))}
+        theme={uiPreferences.theme}
       />
     </div>
   );

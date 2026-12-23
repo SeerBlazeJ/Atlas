@@ -7,5 +7,5 @@ pub mod python_exec;
 pub mod remember;
 pub mod safeguards;
 pub mod web;
-pub mod retrieval;
+pub mod mcp;
 pub mod reminders;
