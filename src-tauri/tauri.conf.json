@@ -25,7 +25,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage", "deb", "rpm"],
+    "targets": ["appimage", "deb"],
     "category": "Utility",
     "shortDescription": "Offline-first desktop AI assistant",
     "longDescription": "Atlas is an offline-first desktop AI assistant with local models, long-term memory, document generation, web research and voice.",

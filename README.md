@@ -129,13 +129,13 @@ There are two supported paths: a **one-line install** for people who just want t
 curl -fsSL https://raw.githubusercontent.com/SeerBlazeJ/Atlas/master/install.sh | sh
 ```
 
-`install.sh` downloads the latest published package for your distribution — **`.deb`** (Debian/Ubuntu/Mint/Pop), **`.rpm`** (Fedora/RHEL/CentOS/openSUSE) or **`.AppImage`** (everything else) — installs it, then sets up the local Ollama models and (by default) the local speech models so the app is ready to use.
+`install.sh` downloads the published package for your distribution — **`.deb`** for Debian-based distros (Debian/Ubuntu/Mint/Pop) and the portable **`.AppImage`** for everything else (including RPM-based distros such as Fedora/RHEL/openSUSE, since there is no `.rpm` build yet) — installs it, then sets up the local Ollama models and (by default) the local speech models so the app is ready to use.
 
 ```
 --models "A B C"   Ollama models to pull (default: nomic-embed-text qwen3.5:4b)
 --no-ollama        Do not pull any Ollama models
 --no-voice         Do not download the local speech (STT/TTS) models
---version TAG      Install a specific release tag (default: latest)
+--tag TAG          Install from a specific release tag (default: Atlas-main)
 ```
 
 When run from a checkout (`sh install.sh`) it works the same way.
@@ -247,15 +247,14 @@ Build distributable packages:
 npm run tauri build
 ```
 
-Bundling is enabled (`bundle.active` is `true` in tauri.conf.json) with the Linux targets `appimage`, `deb` and `rpm`, so a build produces, under `src-tauri/target/release/bundle/`:
+Bundling is enabled (`bundle.active` is `true` in tauri.conf.json) with the Linux targets `appimage` and `deb`, so a build produces, under `src-tauri/target/release/bundle/`:
 
 ```
 deb/Atlas_1.0.0_amd64.deb
-rpm/Atlas-1.0.0-1.x86_64.rpm
-appimage/Atlas_1.0.0_amd64.AppImage
+appimage/Atlas-x86_64.AppImage
 ```
 
-(Exact filenames use your CPU architecture, e.g. `aarch64`.) The AppImage is a portable single-file build; `.deb` and `.rpm` are the native installers used by `install.sh`.
+(Exact filenames use your CPU architecture, e.g. `aarch64`.) Both are the release artifacts `install.sh` downloads: the `.deb` is the native installer for Debian-based systems, and the portable AppImage covers RPM-based distros and everything else (no `.rpm` is built).
 
 Rust-only checks:
 

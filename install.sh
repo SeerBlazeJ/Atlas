@@ -8,10 +8,12 @@
 # Or from a checkout:
 #   sh install.sh
 #
-# This script is for people who just want the app. It downloads the latest
-# published Atlas package (.deb / .rpm / .AppImage) from the GitHub releases,
-# installs it, then sets up the local Ollama models and (optionally) the local
-# speech models so the app is ready to use.
+# This script is for people who just want the app. It downloads the published
+# Atlas package (.deb for Debian-based distros, .AppImage for everything else)
+# from the GitHub releases, installs it, then sets up the local Ollama models
+# and (optionally) the local speech models so the app is ready to use.
+#
+# There is currently no .rpm build; RPM-based distros use the portable AppImage.
 #
 # For a development checkout instead, use install-dev.sh.
 # =============================================================================
@@ -24,8 +26,8 @@ export PATH
 # -----------------------------------------------------------------------------
 # CONFIG (override via environment or flags)
 # -----------------------------------------------------------------------------
-ATLAS_REPO_SLUG="${ATLAS_REPO_SLUG:-SeerBlazeJ/Atlas}"     # GitHub owner/repo for releases
-ATLAS_VERSION="${ATLAS_VERSION:-latest}"                   # "latest" or a tag like v1.0.0
+# Release to install from. The published packages live under this release tag.
+ATLAS_RELEASE_TAG="${ATLAS_RELEASE_TAG:-Atlas-main}"
 
 # Recommended Ollama models (shown/used as the default).
 #   nomic-embed-text — required for semantic long-term memory
@@ -65,8 +67,8 @@ while [ $# -gt 0 ]; do
     --no-voice)  ATLAS_DOWNLOAD_VOICE=0 ;;
     --models)    shift; ATLAS_RECOMMENDED_MODELS="${1:-}" ;;
     --models=*)  ATLAS_RECOMMENDED_MODELS="${1#*=}" ;;
-    --version)   shift; ATLAS_VERSION="${1:-latest}" ;;
-    --version=*) ATLAS_VERSION="${1#*=}" ;;
+    --tag)       shift; ATLAS_RELEASE_TAG="${1:-Atlas-main}" ;;
+    --tag=*)     ATLAS_RELEASE_TAG="${1#*=}" ;;
     -h|--help)
       cat <<EOF
 Atlas installer (v1.0)
@@ -77,7 +79,7 @@ Options:
   --models "A B C"   Ollama models to pull (default: $ATLAS_RECOMMENDED_MODELS)
   --no-ollama        Do not pull any Ollama models
   --no-voice         Do not download the local speech (STT/TTS) models
-  --version TAG      Install a specific release tag (default: latest)
+  --tag TAG          Install from a specific release tag (default: $ATLAS_RELEASE_TAG)
   -h, --help         Show this help
 EOF
       exit 0 ;;
@@ -131,52 +133,30 @@ fetch_file() {   # $1 = url, $2 = output path
   fi
 }
 
-fetch_stdout() { # $1 = url
-  if have curl; then
-    curl -fsSL --retry 3 "$1"
-  elif have wget; then
-    wget -qO- "$1"
-  else
-    die "neither curl nor wget is available"
-  fi
-}
-
 # -----------------------------------------------------------------------------
-# Locate the release asset for this platform
+# Resolve the published package URLs for the selected release
 # -----------------------------------------------------------------------------
-RELEASE_API="https://api.github.com/repos/${ATLAS_REPO_SLUG}/releases/latest"
-if [ "$ATLAS_VERSION" != "latest" ]; then
-  RELEASE_API="https://api.github.com/repos/${ATLAS_REPO_SLUG}/releases/tags/${ATLAS_VERSION}"
-fi
-
-pick_asset_url() {
-  # $1 = asset extension filter (e.g. ".deb", ".rpm", ".AppImage")
-  ext="$1"
-  printf '%s' "$RELEASE_JSON" \
-    | grep -o '"browser_download_url":[[:space:]]*"[^"]*'"$ext"'"' \
-    | sed 's/.*"\(https[^"]*\)"/\1/' \
-    | grep -i "$ARCH_TOKEN" \
-    | head -n 1
+resolve_urls() {
+  base="${ATLAS_RELEASE_BASE:-https://github.com/SeerBlazeJ/Atlas/releases/download/${ATLAS_RELEASE_TAG}}"
+  ATLAS_DEB_URL="${ATLAS_DEB_URL:-${base}/Atlas_1.0.0_amd64.deb}"
+  ATLAS_APPIMAGE_URL="${ATLAS_APPIMAGE_URL:-${base}/Atlas-x86_64.AppImage}"
+  export ATLAS_DEB_URL ATLAS_APPIMAGE_URL
 }
 
 # -----------------------------------------------------------------------------
 # Install the package for this distro
 # -----------------------------------------------------------------------------
 install_package() {
-  info "Resolving latest Atlas release for $DISTRO ($ARCH_TOKEN)"
-  RELEASE_JSON="$(fetch_stdout "$RELEASE_API")" || die "could not reach GitHub releases API"
-  [ -n "$RELEASE_JSON" ] || die "empty response from GitHub releases API"
+  info "Installing Atlas from release '$ATLAS_RELEASE_TAG'"
 
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT INT TERM
 
   case "$DISTRO" in
     debian|ubuntu|linuxmint|pop|raspbian|kali|"debian"*|"ubuntu"*)
-      asset_url="$(pick_asset_url ".deb")"
-      [ -n "$asset_url" ] || die "no .deb asset found for $ARCH_TOKEN (is a release published?)"
       deb="$tmp/atlas.deb"
-      info "Downloading $(basename "$asset_url")"
-      fetch_file "$asset_url" "$deb"
+      info "Downloading $(basename "$ATLAS_DEB_URL")"
+      fetch_file "$ATLAS_DEB_URL" "$deb"
       info "Installing .deb package"
       if [ -n "$SUDO" ] || [ "$(id -u)" -eq 0 ]; then
         if have apt-get; then
@@ -189,35 +169,16 @@ install_package() {
       fi
       ;;
 
-    fedora|rhel|centos|rocky|almalinux|opensuse*|suse|"fedora"*|"rhel"*)
-      asset_url="$(pick_asset_url ".rpm")"
-      [ -n "$asset_url" ] || die "no .rpm asset found for $ARCH_TOKEN (is a release published?)"
-      rpm="$tmp/atlas.rpm"
-      info "Downloading $(basename "$asset_url")"
-      fetch_file "$asset_url" "$rpm"
-      info "Installing .rpm package"
-      if [ -n "$SUDO" ] || [ "$(id -u)" -eq 0 ]; then
-        if have dnf; then
-          $SUDO dnf install -y "$rpm"
-        elif have zypper; then
-          $SUDO zypper --non-interactive install --allow-unsigned-rpm "$rpm"
-        else
-          $SUDO rpm -Uvh --replacepkgs "$rpm"
-        fi
-      else
-        die "sudo/root required to install the .rpm package"
-      fi
-      ;;
-
     *)
-      asset_url="$(pick_asset_url ".AppImage")"
-      [ -n "$asset_url" ] || die "no .AppImage asset found for $ARCH_TOKEN (is a release published?)"
-      info "Installing AppImage (no system package manager for '$DISTRO')"
+      # No .rpm build is published yet, so RPM-based distros (Fedora/RHEL/
+      # openSUSE) and everything else use the portable AppImage.
+      info "Installing AppImage (portable build for '$DISTRO')"
       bin_dir="$HOME/.local/bin"
       app_dir="$HOME/.local/share/atlas"
       mkdir -p "$bin_dir" "$app_dir"
       appimage="$app_dir/Atlas.AppImage"
-      fetch_file "$asset_url" "$appimage"
+      info "Downloading $(basename "$ATLAS_APPIMAGE_URL")"
+      fetch_file "$ATLAS_APPIMAGE_URL" "$appimage"
       chmod +x "$appimage"
       ln -sf "$appimage" "$bin_dir/atlas"
       write_desktop_entry "$appimage"
@@ -370,6 +331,7 @@ print_summary() {
 main() {
   banner
   info "Detected platform: $OS ($DISTRO, $ARCH_TOKEN)"
+  resolve_urls
   install_package
   download_voice_models
   write_app_env
