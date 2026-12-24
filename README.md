@@ -3,7 +3,7 @@
 Atlas is an **offline-first desktop AI assistant** built with [Tauri v2](https://tauri.app), a Rust backend and a React (Vite) frontend. It runs local small language models through [Ollama](https://ollama.com) by default and can also stream from a remote OpenRouter provider. Beyond chat, Atlas bundles long-term vector memory, a research panel, deterministic rich-document generation (DOCX / PDF / PPTX), reminders, speech-to-text and text-to-speech, multi-user accounts with an admin console, and a safety-first tool-execution layer.
 
 - Application version: **1.0**
-- License: **GNU GPL v2** (see [LICENSE](file:///home/seerblazej/Projects/atlas_overhaul_phased/LICENSE))
+- License: **GNU GPL v2** (see LICENSE)
 
 ---
 
@@ -18,14 +18,14 @@ Atlas is an **offline-first desktop AI assistant** built with [Tauri v2](https:/
 - **Web research pipeline** with a dedicated right-hand sources panel.
 - **Voice** — offline speech-to-text (NVIDIA Parakeet via Sherpa-ONNX) and local text-to-speech (Sherpa-ONNX Pocket TTS).
 - **Reminders** with recurrence (`daily`, `weekly`, `monthly`, `yearly`, `every N minutes/hours/days/weeks/months`) and desktop notifications.
-- **Accounts & admin** — first-run administrator bootstrap, Argon2 password hashing, per-user chats/tools/reminders, suspension, role-based tool defaults, per-user Allow/Deny overrides, MCP server management and audit logs. A global tool disable always takes precedence.
-- **Tooling & safety** — command execution with safeguards, a firewall manager tool, and persisted per-tool access policy.
+- **Accounts \& admin** — first-run administrator bootstrap, Argon2 password hashing, per-user chats/tools/reminders, suspension, role-based tool defaults, per-user Allow/Deny overrides, MCP server management and audit logs. A global tool disable always takes precedence.
+- **Tooling \& safety** — command execution with safeguards, a firewall manager tool, and persisted per-tool access policy.
 
 ---
 
 ## Architecture
 
-```text
+```
 React UI (Vite)  ⇄  Tauri IPC (Rust commands)
                           │
         ┌─────────────────┼──────────────────────────┐
@@ -41,20 +41,20 @@ React UI (Vite)  ⇄  Tauri IPC (Rust commands)
    Voice (stt/tts, Sherpa-ONNX)   Reminders scheduler (in-process, 15s tick)
 ```
 
-- **Frontend** (`src/`) — React components, hooks and constants. Chat shell, settings drawer, research panel, reminders panel, auth screen, admin dashboard and voice input are split into components under [src/components](file:///home/seerblazej/Projects/atlas_overhaul_phased/src/components).
+- **Frontend** (`src/`) — React components, hooks and constants. Chat shell, settings drawer, research panel, reminders panel, auth screen, admin dashboard and voice input are split into components under src/components.
 - **Backend** (`src-tauri/src/`) — Tauri commands and modules: `providers/` (model routing, streaming, settings), `tools/` (agent tools + document renderer), `database/` (SurrealDB schema, users, chats, memory), `voice/` (STT/TTS), `reminders.rs`.
-- **Prompts & schemas** — model-facing prompts live in [src-tauri/prompts](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/prompts) and Tauri capability/permission schemas in [src-tauri/schemas](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/schemas).
+- **Prompts \& schemas** — model-facing prompts live in src-tauri/prompts and Tauri capability/permission schemas in src-tauri/schemas.
 
 ---
 
-## Tech stack & dependencies
+## Tech stack \& dependencies
 
 ### Frontend
 
 | Package | Version | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `react` / `react-dom` | ^18.3.1 | UI runtime |
-| `vite` | ^6.0.7 | Dev server & bundler |
+| `vite` | ^6.0.7 | Dev server \& bundler |
 | `@vitejs/plugin-react` | ^4.3.4 | React fast refresh |
 | `@tauri-apps/api` | ^2.12.0 | Tauri IPC from the webview |
 | `@tauri-apps/cli` | ^2 | `tauri` build/dev CLI |
@@ -63,28 +63,28 @@ React UI (Vite)  ⇄  Tauri IPC (Rust commands)
 | `remark-gfm` | ^4.0.1 | GFM tables, task lists, etc. |
 | `react-syntax-highlighter` | ^16.1.1 | Code block highlighting |
 
-### Backend (Rust) — from [src-tauri/Cargo.toml](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/Cargo.toml)
+### Backend (Rust) — from src-tauri/Cargo.toml
 
 | Crate | Version | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `tauri` | 2 | Desktop app framework |
 | `tauri-plugin-opener` / `tauri-plugin-notification` | 2 | Open links/files, desktop notifications |
 | `rig` / `rig-surrealdb` | 0.42.0 | LLM orchestration, direct tool calling, long-term memory vector store |
 | `surrealdb` (`kv-surrealkv`) | 3.2.4 | Embedded database + vector store |
 | `reqwest` | 0.13.4 (`json`, `stream`) | HTTP/streaming clients |
-| `tokio` / `tokio-util` / `futures*` | 1 / 0.7 / 0.3 | Async runtime & streams |
+| `tokio` / `tokio-util` / `futures*` | 1 / 0.7 / 0.3 | Async runtime \& streams |
 | `sherpa-onnx` | 1.13.7 | On-device STT/TTS inference |
 | `rodio` | 0.19 | Audio playback for TTS |
-| `argon2` / `rand_core` | 0.5 / 0.6 | Password hashing & random IDs |
+| `argon2` / `rand_core` | 0.5 / 0.6 | Password hashing \& random IDs |
 | `serde` / `serde_json` | 1 | (De)serialization |
-| `chrono` | 0.4.45 | Timestamps & reminders |
-| `walkdir` / `zip` | 2.5 / 2.4 | Filesystem walking & archive handling |
+| `chrono` | 0.4.45 | Timestamps \& reminders |
+| `walkdir` / `zip` | 2.5 / 2.4 | Filesystem walking \& archive handling |
 | `dotenvy` | 0.15 | Load `.env` configuration |
 | `anyhow` / `thiserror` | 1 / 2 | Error handling |
 
 ### Document pipeline (Python 3)
 
-The rich-document renderer ([document_builder.py](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/src/tools/document_builder.py)) and the `execute_python` tool invoke `python3`:
+The rich-document renderer (document\_builder.py) and the `execute_python` tool invoke `python3`:
 
 - **Required for documents:** `python-docx`, `reportlab`, `python-pptx`
 - **Optional (for generated Python / charts / data):** `matplotlib`, `fpdf2`, `pandas`, `openpyxl`
@@ -93,7 +93,7 @@ Atlas can optionally auto-install these on demand when `ATLAS_AUTO_INSTALL_PYTHO
 
 ### Web scraper (Java, optional)
 
-[src-tauri/java-scraper](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/java-scraper) is a standalone Maven module (Java 17) that emits JSON:
+src-tauri/java-scraper is a standalone Maven module (Java 17) that emits JSON:
 
 - `org.jsoup:jsoup` 1.17.2 — HTML parsing
 - `com.google.code.gson:gson` 2.10.1 — JSON output
@@ -106,32 +106,32 @@ Install the following on your machine:
 
 1. **Node.js 18+** and **npm**
 2. **Rust** (stable, **1.90+** recommended for the Tauri notification plugin) and **Cargo**
-3. **Tauri v2 system dependencies** — on Linux (Debian/Ubuntu):
-   ```bash
-   sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+3. **Tauri v2 system dependencies** — on Linux (Debian/Ubuntu):\
+   sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \\\
      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-   ```
+
    (Fedora: `webkit2gtk4.1-devel`, `openssl-devel`, `librsvg2-devel`, etc.)
-4. **[Ollama](https://ollama.com)** running locally (default `http://localhost:11434`)
+
+4. [**Ollama**](https://ollama.com) running locally (default `http://localhost:11434`)
 5. **Python 3.10+** with `pip`
 6. **Java 17 + Maven** (only if you want to rebuild the scraper)
 7. A working **audio output device** (for TTS) and microphone (for STT)
 
 ---
 
-## Installation & setup
+## Installation \& setup
 
 There are two supported paths: a **one-line install** for people who just want the app, and a **scripted development setup** for people who want to run Atlas from source. The numbered steps further down describe what those scripts do, for manual/reference setup.
 
 ### A. Install the app (end users)
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/SeerBlazeJ/Atlas/main/install.sh | sh
+```
+curl -fsSL https://raw.githubusercontent.com/SeerBlazeJ/Atlas/master/install.sh | sh
 ```
 
 `install.sh` downloads the latest published package for your distribution — **`.deb`** (Debian/Ubuntu/Mint/Pop), **`.rpm`** (Fedora/RHEL/CentOS/openSUSE) or **`.AppImage`** (everything else) — installs it, then sets up the local Ollama models and (by default) the local speech models so the app is ready to use.
 
-```text
+```
 --models "A B C"   Ollama models to pull (default: nomic-embed-text qwen3.5:4b)
 --no-ollama        Do not pull any Ollama models
 --no-voice         Do not download the local speech (STT/TTS) models
@@ -142,7 +142,7 @@ When run from a checkout (`sh install.sh`) it works the same way.
 
 ### B. Development setup (from source)
 
-```bash
+```
 git clone https://github.com/SeerBlazeJ/Atlas.git
 cd Atlas
 sh install-dev.sh
@@ -157,14 +157,14 @@ Pass `--run` to launch `npm run tauri dev` when setup finishes (equivalent to `A
 
 ### 1. Clone the repository
 
-```bash
+```
 git clone https://github.com/SeerBlazeJ/Atlas.git
 cd Atlas
 ```
 
 ### 2. Install frontend dependencies
 
-```bash
+```
 npm install
 ```
 
@@ -172,7 +172,7 @@ npm install
 
 Create a `.env` file in the repository root (it is git-ignored). Minimal example:
 
-```dotenv
+```
 # Local model context/turn budget
 ATLAS_SLM_NUM_CTX=8192          # 2048–32768, default 8192
 ATLAS_SLM_KEEP_ALIVE=2m         # how long the active local model stays loaded when idle
@@ -191,7 +191,7 @@ ATLAS_TTS_MODEL_DIR=/absolute/path/to/sherpa-onnx-pocket-tts-int8-2026-01-26
 
 ### 4. Pull the local models (Ollama)
 
-```bash
+```
 ollama pull nomic-embed-text          # required only for semantic long-term memory
 ollama pull qwen3.5:4b                # recommended primary chat / tool-calling model
 # optional alternatives
@@ -205,14 +205,14 @@ The UI also lets you pick any other installed Ollama tag, or an OpenRouter model
 
 **Speech-to-text** — download the Parakeet ONNX model folder (≈641 MB) and point `ATLAS_STT_MODEL_DIR` at it:
 
-```bash
+```
 hf download csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 \
   --local-dir "$HOME/AI/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
 ```
 
 **Text-to-speech** — download and extract the Pocket TTS model:
 
-```bash
+```
 mkdir -p "$HOME/AI/models" && cd "$HOME/AI/models"
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
 tar xf sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2
@@ -222,14 +222,14 @@ Then set `ATLAS_TTS_MODEL_DIR` to the extracted folder. These model directories 
 
 ### 6. Python dependencies (for document generation)
 
-```bash
+```
 python3 -m pip install --user python-docx reportlab python-pptx
 # optional: matplotlib fpdf2 pandas openpyxl
 ```
 
 ### 7. Java scraper (optional)
 
-```bash
+```
 cd src-tauri/java-scraper
 mvn -q package
 cd -
@@ -237,19 +237,19 @@ cd -
 
 ### 8. Run in development
 
-```bash
+```
 npm run tauri dev
 ```
 
 Build distributable packages:
 
-```bash
+```
 npm run tauri build
 ```
 
-Bundling is enabled (`bundle.active` is `true` in [tauri.conf.json](file:///home/seerblazej/Projects/atlas_overhaul_phased/src-tauri/tauri.conf.json)) with the Linux targets `appimage`, `deb` and `rpm`, so a build produces, under `src-tauri/target/release/bundle/`:
+Bundling is enabled (`bundle.active` is `true` in tauri.conf.json) with the Linux targets `appimage`, `deb` and `rpm`, so a build produces, under `src-tauri/target/release/bundle/`:
 
-```text
+```
 deb/Atlas_1.0.0_amd64.deb
 rpm/Atlas-1.0.0-1.x86_64.rpm
 appimage/Atlas_1.0.0_amd64.AppImage
@@ -259,7 +259,7 @@ appimage/Atlas_1.0.0_amd64.AppImage
 
 Rust-only checks:
 
-```bash
+```
 cd src-tauri
 cargo check
 cargo test
@@ -276,7 +276,7 @@ External MCP tools use a separate lazy-discovery path so a connected server does
 
 1. Sign in with an administrator account and open **Admin → MCP servers**.
 2. Add either an HTTP / Streamable HTTP endpoint or a local stdio command. Supply optional HTTP headers or stdio environment variables as JSON.
-3. Select **Test & refresh tools**. Atlas lists the server's tools and caches their descriptions and input schemas.
+3. Select **Test \& refresh tools**. Atlas lists the server's tools and caches their descriptions and input schemas.
 4. Open **Admin → Tool access** to enable/disable each discovered tool, set role defaults, and apply per-user **Allow**, **Deny**, or **Inherit** overrides.
 
 At runtime, the agent receives only two small MCP dispatcher tools. It searches the cached catalogue using bounded lexical matching, sees the relevant external schemas only when needed, and calls the selected server tool by its exact returned key. Atlas rechecks the remote tool's access policy and server status before invocation. Built-in tools remain ordinary direct tool calls.
@@ -292,7 +292,7 @@ Long-term memory remains a separate optional vector-memory feature. Its embeddin
 ## Configuration reference
 
 | Variable | Default | Description |
-|---|---|---|
+| --- | --- | --- |
 | `ATLAS_SLM_NUM_CTX` | `8192` | Local model context window (clamped 2048–32768). |
 | `ATLAS_SLM_KEEP_ALIVE` | `2m` | Idle keep-alive before the active local model is unloaded. |
 | `ATLAS_AGENT_MAX_TURNS` | `12` | Maximum model calls (incl. retries) in multi-step agent work. |
@@ -305,7 +305,7 @@ Long-term memory remains a separate optional vector-memory feature. Its embeddin
 
 ## Project structure
 
-```text
+```
 .
 ├── index.html                 # Vite entry
 ├── package.json               # Frontend manifest
@@ -335,7 +335,7 @@ Long-term memory remains a separate optional vector-memory feature. Its embeddin
 
 ---
 
-## Data storage & privacy
+## Data storage \& privacy
 
 - The SurrealDB store is created in an OS-appropriate data directory (`%LOCALAPPDATA%\Atlas\AtlasDB` on Windows, `$XDG_DATA_HOME/Atlas/AtlasDB` or `~/.local/share/Atlas/AtlasDB` elsewhere) — not in the repository. It is git-ignored (`AtlasDB/`).
 - Model weights, reference audio and Sherpa-ONNX folders are git-ignored and are never bundled with the source.
@@ -347,7 +347,7 @@ Long-term memory remains a separate optional vector-memory feature. Its embeddin
 
 - **Reminders not firing when the app is closed** — the scheduler is in-process; keep Atlas running and signed in for due reminders to be processed.
 - **No TTS audio** — verify `ATLAS_TTS_MODEL_DIR` points to the exact folder layout and that an audio output device is available; text chat continues regardless.
-- **`ModuleNotFoundError` when generating documents** — install the Python deps (step 6) or set `ATLAS_AUTO_INSTALL_PYTHON_DEPS=1`.
+- **`ModuleNotFoundError`** **when generating documents** — install the Python deps (step 6) or set `ATLAS_AUTO_INSTALL_PYTHON_DEPS=1`.
 - **Ollama HTTP completion errors with large models** — lower `ATLAS_SLM_NUM_CTX` or use a smaller model tag.
 - **Semantic long-term memory unavailable** — built-in tools and reminder operations do not depend on embeddings. The optional `remember_information` and semantic memory recall features require the configured Ollama embedding model; tool selection and external MCP discovery use direct registration and bounded lexical matching.
 - **Chat titles remain generic** — install `qwen3.5:0.8b`; Atlas uses a short fallback title if the model is unavailable.
@@ -357,4 +357,4 @@ Long-term memory remains a separate optional vector-memory feature. Its embeddin
 
 ## License
 
-GNU General Public License v2.0. See [LICENSE](file:///home/seerblazej/Projects/atlas_overhaul_phased/LICENSE).
+GNU General Public License v2.0. See LICENSE.
